@@ -1,5 +1,5 @@
 //! Sessions and requests. The page only ever refers to files by id, never by path.
-use crate::{demo, guard, shell};
+use crate::{demo, guard, install, shell, update};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -23,6 +23,8 @@ pub struct App {
     sessions: Mutex<HashMap<u64, Session>>,
     next_id: AtomicU64,
     pub owner: isize,
+    data_dir: PathBuf,
+    pub updater: update::Updater,
 }
 
 const STALE: &str = "This list is out of date. Open the folder again.";
@@ -133,6 +135,8 @@ impl App {
             sessions: Mutex::default(),
             next_id: AtomicU64::new(1),
             owner: 0,
+            data_dir: data_dir.to_path_buf(),
+            updater: Default::default(),
         }
     }
     fn id(&self) -> u64 { self.next_id.fetch_add(1, Ordering::Relaxed) }
@@ -217,7 +221,19 @@ impl App {
                 json!({ "label": label, "path": path, "count": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
             }).collect())),
             "pick" => Ok(Body::Json(json!({ "path": shell::pick_folder(self.owner).map_err(|e| format!("The folder window did not open. {}", e.message()))? }))),
-            "about" => Ok(Body::Json(json!({ "version": env!("CARGO_PKG_VERSION") }))),
+            "about" => Ok(Body::Json(json!({ "version": update::version(), "installed": install::is_installed() }))),
+            "update_check" => self.updater.check().map(Body::Json),
+            "update_download" => self.updater.download().map(|_| Body::Json(json!({}))),
+            "update_progress" => Ok(Body::Json(json!({ "done": self.updater.progress() }))),
+            // Where the user was before an update restarted the app. Read once.
+            "resume_save" => { std::fs::write(self.resume(), body.to_string()).map_err(|e| e.to_string())?; Ok(Body::Json(json!({}))) }
+            "resume" => {
+                let saved: Option<Value> = std::fs::read(self.resume()).ok().and_then(|t| serde_json::from_slice(&t).ok());
+                let _ = std::fs::remove_file(self.resume());
+                Ok(Body::Json(json!({ "saved": saved })))
+            }
+            "install" => install::install(body["desktop"] == true).map(|_| Body::Json(json!({}))),
+            "remove" => install::remove((body["settings"] == true).then_some(self.data_dir.as_path())).map(|_| Body::Json(json!({}))),
             "pages" => Ok(Body::Json(json!({ "count": shell::pdf_count(self.regular(num("sid"), num("id"))?).map_err(|e| e.message())? }))),
             "open" => self.open(body["path"].as_str().unwrap_or(""), body["sure"] == true),
             "demo" => { demo::fill(&self.ctx.demo_dir); self.open(&self.ctx.demo_dir.to_string_lossy(), false) }
@@ -227,6 +243,7 @@ impl App {
             _ => Err("Not found".into()),
         }
     }
+    fn resume(&self) -> PathBuf { self.data_dir.join("resume.json") }
     fn regular(&self, sid: u64, id: u64) -> Result<PathBuf, String> {
         let path = self.find(sid, id)?.1.path;
         let ok = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());

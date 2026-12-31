@@ -68,7 +68,7 @@ let demoPath = null;
 let added = JSON.parse(localStorage.getItem('added') || '[]');
 let locked = false;       // true while an undo is running
 const silent = { video: true, audio: false }; // videos start silent until the user turns sound on
-const prefs = { practice: true, hide: '', volume: 1, strip: 115 }; // hide: preview types that are off, such as 'pdf,word'; volume 0 to 1, strip height in pixels
+const prefs = { practice: true, hide: '', volume: 1, strip: 115, updates: true }; // hide: preview types that are off, such as 'pdf,word'; volume 0 to 1, strip height in pixels
 try {
   const saved = JSON.parse(localStorage.getItem('prefs')) ?? {};
   for (const name in prefs) if (typeof saved[name] === typeof prefs[name]) prefs[name] = saved[name];
@@ -870,7 +870,92 @@ settings.addEventListener('keydown', (e) => {
   page.scrollBy({ top: step, behavior: calm.matches || e.repeat ? 'auto' : 'smooth' });
 });
 $('author').onclick = (e) => { e.preventDefault(); tell('author'); };
-call('about').then(({ version }) => { $('version').textContent = `Tinderust ${version}`; }).catch(() => {});
+
+// ---- Updates ----
+// 'offer' asks, 'loading' downloads while the user goes on, 'restarting' swaps the program, 'failed' says why not.
+const LATER = 24 * 60 * 60 * 1000;
+const update = { version: null, state: null };
+let thisVersion = '';
+function showUpdate(state, text) {
+  update.state = state;
+  $('update').hidden = !state;
+  if (!state) return;
+  $('update').dataset.state = state;
+  $('update-title').textContent = { offer: 'Update available', loading: 'Downloading', restarting: 'Restarting', failed: 'Update failed', blocked: 'Update failed' }[state];
+  $('update-text').textContent = text;
+  $('update-now').textContent = { failed: 'Try again', blocked: 'Download' }[state] ?? 'Update now';
+  $('update-now').disabled = $('update-later').disabled = state === 'loading' || state === 'restarting';
+}
+const putOff = () => { try { const later = JSON.parse(localStorage.getItem('later')); return later.version === update.version && Date.now() < later.until; } catch { return false; } };
+/** Looks for a newer version. Without `asked`, it stays silent unless there is one to offer. */
+async function checkUpdates(asked = false) {
+  if (update.state && update.state !== 'offer') return;
+  const button = $('check-updates');
+  button.disabled = true;
+  if (asked) button.textContent = 'Checking';
+  try {
+    const { version } = await call('update_check');
+    if (update.state && update.state !== 'offer') return; // the user pressed Update now in the meantime
+    update.version = version;
+    if (update.version && (asked || !putOff())) showUpdate('offer', `Version ${update.version} is ready.`);
+    if (asked && update.version) settings.close();
+    if (asked) $('version').textContent = thisVersion;
+    button.textContent = asked && !update.version ? 'You have the latest version' : 'Check for updates';
+  } catch (e) { button.textContent = 'Check for updates'; if (asked) $('version').textContent = e.message; }
+  finally { button.disabled = false; }
+}
+async function runUpdate() {
+  if (update.state === 'blocked') return tell('release');
+  showUpdate('loading', `Version ${update.version}. You can keep going.`);
+  const draw = (done) => { $('update-bar').style.transform = `scaleX(${done})`; };
+  draw(0);
+  const timer = setInterval(() => call('update_progress').then(({ done }) => draw(done)).catch(() => {}), 120);
+  try { await call('update_download'); } catch (e) { return showUpdate('failed', e.message); } finally { clearInterval(timer); }
+  draw(1);
+  showUpdate('restarting', 'You will be back in a moment.');
+  locked = true; // no more deletes, and the ones under way finish first
+  document.body.inert = true;
+  await Promise.all([...opened.values()].flatMap((s) => s.history.map((h) => h.request)));
+  const kept = session?.history.filter((h) => h.action === 'keep').map((h) => h.file) ?? [];
+  const place = session && { path: session.path, demo: session.path === demoPath, name: session.name, sure: Boolean(session.sure), filter: session.filter, order: $('order').value, at: session.at?.name, kept, review: !$('done').hidden };
+  await call('resume_save', { version: update.version, place }).catch(() => {});
+  tell('restart');
+}
+/** Called by the app when the new program could not be put in place. */
+function updateFailed(text) {
+  call('resume').catch(() => {}); // forgets the saved place, which only counts after a restart
+  locked = false;
+  document.body.inert = false;
+  showUpdate('blocked', `${text} You can download it from the website instead.`);
+}
+/** After an update, goes back to the folder and file the user was on. */
+async function resume() {
+  const { saved } = await call('resume');
+  if (!saved) return;
+  const place = saved.place;
+  if (place) {
+    if (ORDERS[place.order]) setOrder(place.order);
+    const before = { history: [], filter: place.filter, sure: place.sure, queue: [], name: place.name };
+    before.history = place.kept.map((file) => ({ file, action: 'keep', home: before }));
+    if (place.demo) demoPath = place.path;
+    opened.set(place.path, before);
+    if (await go(place.path, place.demo ? 'demo' : 'open')) {
+      session.at = session.queue.find((f) => f.name === place.at) ?? session.at;
+      render();
+    } else opened.delete(place.path);
+  }
+  toast(`Updated to version ${saved.version}.`);
+}
+$('update-now').onclick = runUpdate;
+$('update-later').onclick = () => { localStorage.setItem('later', JSON.stringify({ version: update.version, until: Date.now() + LATER })); showUpdate(null); };
+$('update-news').onclick = () => tell('release');
+$('check-updates').onclick = () => checkUpdates(true);
+$('show-updates').checked = prefs.updates;
+$('show-updates').onchange = (e) => { prefs.updates = e.target.checked; savePrefs(); if (prefs.updates) checkUpdates(); else if (update.state === 'offer') showUpdate(null); };
+setTimeout(() => { if (prefs.updates) checkUpdates(); }, 1500);
+setInterval(() => { if (prefs.updates) checkUpdates(); }, LATER / 4);
+
+call('about').then(({ version }) => { $('version').textContent = thisVersion = `Tinderust ${version}`; }).catch(() => {});
 for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => tell(b.dataset.window);
 $('edges').append(...['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((edge) => {
   const strip = el('div', { onpointerdown: (e) => { if (!e.button) tell(`resize:${edge}`); } });
@@ -901,4 +986,4 @@ addEventListener('keyup', (e) => { if (e.key === ' ' && player && !settings.open
 
 show('welcome');
 showPractice();
-call('places').then((found) => { places = found; drawColumn(); }).catch((e) => toast(e.message));
+call('places').then((found) => { places = found; drawColumn(); }).then(resume).catch((e) => toast(e.message));

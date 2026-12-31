@@ -4,7 +4,7 @@
 
 <br>
 
-<a href="../../releases/latest/download/Tinderust.exe"><img src="docs/btn-download.png" alt="Download" height="46"></a>
+<a href="../../releases/latest/download/Tinderust-Setup.exe"><img src="docs/btn-download.png" alt="Download" height="46"></a>
 <a href="#how-to-use"><img src="docs/btn-usage.png" alt="How to use" height="46"></a>
 <a href="#safety"><img src="docs/btn-safety.png" alt="Safety" height="46"></a>
 <a href="#license"><img src="docs/btn-license.png" alt="License" height="46"></a>
@@ -28,7 +28,8 @@
 - **Sort and filter.** Newest, oldest or biggest first. Show only photos, videos, sounds or documents.
 - **Themes.** Light, dark or the same as Windows, with six accent colors or your own.
 - **Practice mode.** Try the app on Demo files first. Turn it off in Settings when you no longer need it.
-- **One small .exe.** About 1.7 MB, written in Rust. Nothing to install.
+- **Updates itself.** When a new version is out, choose **Update now** or **Update later**. The app downloads it, restarts, and brings you back to the same file.
+- **Small.** About 1.8 MB, written in Rust.
 
 <div align="center">
 <img src="docs/shot-delete.png" alt="A card dragged to the left with a red Delete label" width="49%">
@@ -37,10 +38,14 @@
 
 ## Download
 
-1. Get [`Tinderust.exe`](../../releases/latest/download/Tinderust.exe) from the latest release.
-2. Open it. There is no installer.
+1. Get [`Tinderust-Setup.exe`](../../releases/latest/download/Tinderust-Setup.exe) and open it.
+2. Press **Install**. Tinderust opens, and you can find it in the Start menu from then on.
 
-The file is not code signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
+It installs only for you and needs no administrator rights. To remove it, open **Settings > Apps > Installed apps** in Windows.
+
+Prefer no installation? [`Tinderust.exe`](../../releases/latest/download/Tinderust.exe) runs from any folder and updates itself there.
+
+The files are not code signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
 
 Made for 64-bit Windows and tested on Windows 11. It needs the Microsoft WebView2 Runtime, which Windows 11 includes.
 
@@ -101,6 +106,14 @@ Open **Settings** at the bottom left. Pick a theme and an accent color, choose w
 <img src="docs/shot-light.png" alt="The light theme with a blue accent" width="49%">
 </div>
 
+### Updates
+
+The app asks GitHub for a newer version when it opens, and every six hours while it stays open. **Update later** hides the notice for a day. You can turn this off under **Settings > Preferences**, or check yourself under **Settings > About**.
+
+Every download is compared with the SHA-256 that GitHub lists for it before it replaces anything. After the restart, files you deleted are still in the Recycle Bin, but Ctrl+Z no longer reaches them.
+
+Versions before 0.10.0 cannot update themselves, so download once more if you have one of those.
+
 ### File managers
 
 - **RustyFiles:** if it replaces the Windows folder window, **+** opens its picker. If it opens your folders, **Show in folder** uses it too.
@@ -124,7 +137,7 @@ It shows a warning first, and opens only if you agree:
 
 Hidden, system, linked and online-only files are left out. If Windows cannot move a file to the Recycle Bin, the file stays where it is. A file that changed since you opened the folder is not deleted either.
 
-The app has no account and no tracking, and it opens no network port. It keeps its settings in `%LOCALAPPDATA%\Tinderust`.
+The app has no account and no tracking, and it opens no network port. It goes online only to look for updates on GitHub, and sends nothing about you or your files. It keeps its settings in `%LOCALAPPDATA%\Tinderust`.
 
 ## License
 

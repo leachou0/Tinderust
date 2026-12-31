@@ -2,13 +2,15 @@
 mod app;
 mod demo;
 mod guard;
+mod install;
 mod shell;
+mod update;
 
 use app::{App, Body};
 use std::borrow::Cow;
 use std::sync::Arc;
 use tao::{
-    dpi::{LogicalSize, PhysicalSize},
+    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
@@ -20,6 +22,7 @@ use windows::core::{HSTRING, w};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, http::{Request, Response}};
 
 const HOME: &str = "http://swipe.localhost/";
+const REMOVE: &str = "http://swipe.localhost/#remove";
 const PAGE_RULES: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 // Files are untrusted. If one were ever opened as a page, this stops it doing anything.
 const FILE_RULES: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
@@ -79,13 +82,42 @@ fn data_folder(base: std::path::PathBuf) -> std::path::PathBuf {
     new
 }
 
-fn run() -> Result<(), String> {
-    let data_dir = data_folder(shell::known_folder(&FOLDERID_LocalAppData).ok_or("No local app data folder.")?);
+#[derive(Clone, Copy, PartialEq)]
+enum Mode { App, Install, Remove }
+
+/// Where the window was before an update restarted the app: x, y, width, height, and 1 if it was maximized.
+fn spot(text: &str) -> Option<[i32; 5]> {
+    let numbers: Vec<i32> = text.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    numbers.try_into().ok().filter(|s: &[i32; 5]| s[2] > 0 && s[3] > 0)
+}
+/// Swaps the program file for the downloaded one and starts it in the same place.
+fn restart(updater: &update::Updater, window: &Window) -> Result<(), String> {
+    let swap = updater.apply()?;
+    let (at, size) = (window.outer_position().unwrap_or_default(), window.inner_size());
+    let spot = format!("{},{},{},{},{}", at.x, at.y, size.width, size.height, window.is_maximized() as i32);
+    let started = std::process::Command::new(swap.exe()).args([AFTER, &std::process::id().to_string(), &spot]).spawn();
+    if let Err(e) = started {
+        swap.undo();
+        return Err(format!("The new version could not start, so nothing was changed. {e}"));
+    }
+    Ok(())
+}
+const AFTER: &str = "--after-update";
+
+fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String> {
+    let base = update::test_setting("ROOT").map(|r| std::path::Path::new(&r).join("local")).or_else(|| shell::known_folder(&FOLDERID_LocalAppData));
+    let data_dir = data_folder(base.ok_or("No local app data folder.")?);
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
     let events = EventLoopBuilder::<String>::with_user_event().build();
     let commands = events.create_proxy();
-    let window = WindowBuilder::new().with_title("Tinderust").with_inner_size(LogicalSize::new(1280.0, 840.0))
-        .with_min_inner_size(LogicalSize::new(720.0, 560.0))
+    let mut builder = WindowBuilder::new().with_title("Tinderust");
+    builder = match (mode, after.and_then(|a| a.1)) {
+        (Mode::App, Some([x, y, w, h, full])) => builder.with_position(PhysicalPosition::new(x, y)).with_inner_size(PhysicalSize::new(w, h)).with_maximized(full == 1),
+        (Mode::App, None) => builder.with_inner_size(LogicalSize::new(1280.0, 840.0)),
+        _ => builder.with_inner_size(LogicalSize::new(420.0, 400.0)).with_resizable(false),
+    };
+    if mode == Mode::App { builder = builder.with_min_inner_size(LogicalSize::new(720.0, 560.0)); }
+    let window = builder
         .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(16, 16))).ok())
         .with_taskbar_icon(Icon::from_resource(1, Some(PhysicalSize::new(256, 256))).ok())
         .with_decorations(false).with_undecorated_shadow(true)
@@ -95,11 +127,14 @@ fn run() -> Result<(), String> {
     let shade_file = data_dir.join("background.txt");
     let mut shade = std::fs::read_to_string(&shade_file).ok().and_then(|t| color(&t)).unwrap_or((23, 24, 27));
     color_edge(&window, shade);
+    // The new window is already up. The old copy must be gone before the page opens, because both use the same data.
+    if let Some((old, _)) = after { shell::wait_for(old); }
     let mut app = App::new(&data_dir);
     app.owner = window.hwnd() as isize;
     let app = Arc::new(app);
+    let updates = app.clone();
     // Deletes run one at a time. Thumbnails and the folder window never hold them up.
-    let (deletes, dialogs, thumbs) = (shell::Pool::new(1), shell::Pool::new(1), shell::Pool::new(4));
+    let (deletes, dialogs, thumbs, setup) = (shell::Pool::new(1), shell::Pool::new(1), shell::Pool::new(4), shell::Pool::new(1));
 
     let mut context = WebContext::new(Some(data_dir.join("WebView2")));
     let _webview = WebViewBuilder::new_with_web_context(&mut context)
@@ -109,13 +144,14 @@ fn run() -> Result<(), String> {
             if req.method() == "POST" {
                 let Some(name) = path.strip_prefix("/api/").map(str::to_string) else { return responder.respond(finish(Err("Not found".into()))) };
                 let body = serde_json::from_slice(req.body()).unwrap_or_default();
-                let pool = match name.as_str() { "delete" | "undo" => &deletes, "pick" => &dialogs, _ => &thumbs };
+                let pool = match name.as_str() { "delete" | "undo" => &deletes, "pick" => &dialogs, "update_check" | "update_download" | "install" | "remove" => &setup, _ => &thumbs };
                 return pool.run(move || responder.respond(finish(app.call(&name, &body))));
             }
             let (sid, id, number) = (query(&req, "sid"), query(&req, "id"), query(&req, "n") as u32);
             match path.as_str() {
-                "/" => responder.respond(reply(200, "text/html; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/index.html").as_slice())),
+                "/" => responder.respond(reply(200, "text/html; charset=utf-8", PAGE_RULES, None, if mode == Mode::App { include_bytes!("../ui/index.html").as_slice() } else { include_bytes!("../ui/setup.html").as_slice() })),
                 "/app.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/app.js").as_slice())),
+                "/setup.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/setup.js").as_slice())),
                 "/office.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/office.js").as_slice())),
                 "/theme.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/theme.js").as_slice())),
                 "/style.css" => responder.respond(reply(200, "text/css; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/style.css").as_slice())),
@@ -134,11 +170,11 @@ fn run() -> Result<(), String> {
         // The page draws its own title bar, so it asks for window actions here.
         .with_ipc_handler(move |req| { let _ = commands.send_event(req.body().clone()); })
         .with_background_color((shade.0, shade.1, shade.2, 255))
-        .with_navigation_handler(|url| url == HOME)
+        .with_navigation_handler(|url| url == HOME || url == REMOVE)
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_autoplay(true)
         .with_devtools(cfg!(debug_assertions))
-        .with_url(HOME)
+        .with_url(if mode == Mode::Remove { REMOVE } else { HOME })
         .build(&window)
         .map_err(|e| format!("Microsoft Edge WebView2 could not start. It comes with Windows 11 and can be reinstalled from Microsoft.\n\n{e}"))?;
 
@@ -159,6 +195,11 @@ fn run() -> Result<(), String> {
                 let _ = std::fs::write(&shade_file, &command[6..]);
             }
             Event::UserEvent(command) if command == "author" => shell::open_author(),
+            Event::UserEvent(command) if command == "release" => shell::open_release(),
+            Event::UserEvent(command) if command == "restart" => match restart(&updates.updater, &window) {
+                Ok(()) => *flow = ControlFlow::Exit,
+                Err(e) => { let _ = _webview.evaluate_script(&format!("updateFailed({})", serde_json::json!(e))); }
+            },
             Event::UserEvent(command) => window_command(&window, &command),
             _ => {}
         }
@@ -171,14 +212,32 @@ fn main() {
         if let Ok(text) = shell::filter_text(args[2].as_ref()) { let _ = std::io::stdout().write_all(text.as_bytes()); }
         return;
     }
-    if let Err(e) = run() {
+    let text = |i: usize| args.get(i).and_then(|a| a.to_str()).unwrap_or("");
+    let exe = std::env::current_exe().unwrap_or_default();
+    // Browsers may rename the setup file, for example to "Tinderust-Setup (1).exe".
+    let named_setup = exe.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"));
+    let mode = if text(1) == "--uninstall" { Mode::Remove } else if named_setup { Mode::Install } else { Mode::App };
+    let after = (text(1) == AFTER).then(|| (text(2).parse().unwrap_or(0), spot(text(3))));
+    if mode == Mode::App {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(4)); // the copy before an update has closed by then
+            update::tidy(&exe);
+            install::refresh(&exe);
+        });
+    }
+    if let Err(e) = run(mode, after) {
         unsafe { MessageBoxW(None, &HSTRING::from(e), w!("Tinderust"), MB_ICONERROR); }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::color;
+    use super::{color, spot};
+    #[test]
+    fn window_places_are_read_and_anything_else_is_refused() {
+        assert_eq!(spot("-5,10,1280,840,0"), Some([-5, 10, 1280, 840, 0]));
+        for bad in ["", "1,2,3", "1,2,0,4,0", "1,2,3,4,x", "1,2,3,4,5,6"] { assert_eq!(spot(bad), None, "{bad}"); }
+    }
     #[test]
     fn colors_are_read_and_anything_else_is_refused() {
         assert_eq!(color("#17181b"), Some((23, 24, 27)));

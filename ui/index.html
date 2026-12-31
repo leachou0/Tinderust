@@ -19,6 +19,12 @@
     <h2 id="practice-title">Practice</h2>
     <div id="practice"></div>
   </nav>
+  <section id="update" aria-labelledby="update-title" hidden>
+    <div class="update-head"><b id="update-title"></b><button id="update-news">What's new</button></div>
+    <p id="update-text" role="status"></p>
+    <div class="track"><i id="update-bar"></i></div>
+    <div class="update-choice"><button id="update-now" class="primary">Update now</button><button id="update-later" class="plain">Update later</button></div>
+  </section>
   <section class="tally" aria-label="This session">
     <h2>Moved to Recycle Bin</h2>
     <p class="total" id="freed"></p>
@@ -92,6 +98,8 @@
     <h1>Preferences</h1><p>Changes apply right away.</p>
     <label class="box option"><span><b>Practice mode</b><small id="practice-hint">Shows Demo files in the left column, for trying the app without touching your own files.</small></span>
       <input id="show-practice" type="checkbox" role="switch" aria-describedby="practice-hint"></label>
+    <label class="box option below"><span><b>Look for updates</b><small id="updates-hint">Asks GitHub for a newer version when the app opens. Nothing about you or your files is sent.</small></span>
+      <input id="show-updates" type="checkbox" role="switch" aria-describedby="updates-hint"></label>
     <div class="box types" id="types">
       <label><span><b>File previews</b><small id="previews-hint">Shows what is inside a file. Types that are off show only their icon.</small></span>
         <input id="show-previews" type="checkbox" role="switch" aria-label="All file previews" aria-describedby="previews-hint"></label>
@@ -113,6 +121,7 @@
     <h1>by leachou0</h1>
     <a id="author" href="https://guns.lol/leachou0" title="Opens in your browser">https://guns.lol/leachou0</a>
     <p id="version"></p>
+    <button id="check-updates" class="plain">Check for updates</button>
   </section>
 </dialog>
 

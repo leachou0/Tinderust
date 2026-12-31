@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject};
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, FindWindowW, GetWindowThreadProcessId, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SW_SHOWNORMAL};
@@ -402,6 +402,19 @@ pub fn filter_text(path: &Path) -> WinResult<String> {
 /// Opens the author's page in the user's browser. The address is fixed, so the page cannot open anything else.
 pub fn open_author() {
     unsafe { ShellExecuteW(None, w!("open"), w!("https://guns.lol/leachou0"), None, None, SW_SHOWNORMAL); }
+}
+
+/// Opens the page with the latest release in the user's browser.
+pub fn open_release() {
+    unsafe { ShellExecuteW(None, w!("open"), w!("https://github.com/leachou0/Tinderust/releases/latest"), None, None, SW_SHOWNORMAL); }
+}
+/// Waits for another copy of this program to close, but not forever.
+pub fn wait_for(process: u32) {
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) else { return };
+        WaitForSingleObject(handle, 8000);
+        let _ = CloseHandle(handle);
+    }
 }
 
 #[cfg(test)]

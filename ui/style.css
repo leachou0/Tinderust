@@ -199,17 +199,26 @@ kbd { font: inherit; font-size: 12px; line-height: 20px; min-width: 26px; text-a
   #divider:hover::after { background: var(--accent); }
   #order:hover { background: var(--line); }
   .plain:hover { background: var(--line); }
+  .plain.risky:hover { background: color-mix(in srgb, var(--red) 86%, var(--text)); }
   .choice.bin:hover span { background: color-mix(in srgb, var(--red) 22%, transparent); }
   .choice.keep:hover span { background: color-mix(in srgb, var(--green) 21%, transparent); }
 }
 
 /* Settings */
 .settings-row { margin: 4px 8px 8px; }
-#settings { position: fixed; inset: 0; margin: auto; width: min(840px, 100vw - 64px); height: min(560px, 100dvh - 64px); padding: 0; border: 1px solid rgb(var(--ink) / .13); border-radius: 14px; background: var(--bg); color: var(--text); overflow: hidden; box-shadow: 0 24px 64px rgb(0 0 0 / .4); opacity: 0; transform: scale(.97); transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out), overlay 160ms allow-discrete, display 160ms allow-discrete; }
-#settings[open] { display: grid; grid-template: 52px minmax(0, 1fr) / 208px minmax(0, 1fr); opacity: 1; transform: none; transition-duration: 220ms; }
-#settings::backdrop { background: rgb(6 7 10 / .55); opacity: 0; transition: opacity 160ms ease, overlay 160ms allow-discrete, display 160ms allow-discrete; }
-#settings[open]::backdrop { opacity: 1; }
-@starting-style { #settings[open] { opacity: 0; transform: scale(.97); } #settings[open]::backdrop { opacity: 0; } }
+#settings { width: min(840px, 100vw - 64px); height: min(560px, 100dvh - 64px); padding: 0; }
+dialog { position: fixed; inset: 0; margin: auto; border: 1px solid rgb(var(--ink) / .13); border-radius: 14px; background: var(--bg); color: var(--text); overflow: hidden; box-shadow: 0 24px 64px rgb(0 0 0 / .4); opacity: 0; transform: scale(.97); transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out), overlay 160ms allow-discrete, display 160ms allow-discrete; }
+#settings[open] { display: grid; grid-template: 52px minmax(0, 1fr) / 208px minmax(0, 1fr); }
+dialog[open] { opacity: 1; transform: none; transition-duration: 220ms; }
+dialog::backdrop { background: rgb(6 7 10 / .55); opacity: 0; transition: opacity 160ms ease, overlay 160ms allow-discrete, display 160ms allow-discrete; }
+dialog[open]::backdrop { opacity: 1; }
+@starting-style { dialog[open] { opacity: 0; transform: scale(.97); } dialog[open]::backdrop { opacity: 0; } }
+#warning { width: min(440px, 100vw - 64px); height: fit-content; padding: 20px; }
+#warning h1 { overflow-wrap: anywhere; }
+#warning p { margin-top: 8px; color: var(--nav); text-wrap: pretty; }
+#warning .where-to { padding: 8px 12px; margin-block: 12px; border-radius: 8px; background: var(--chip); color: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+#warning div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.plain.risky { border-color: transparent; background: var(--red); color: var(--on-red); font-weight: 600; }
 #settings header { grid-column: 1 / -1; display: flex; align-items: center; gap: 11px; padding: 0 8px 0 19px; border-bottom: 1px solid var(--line); background: var(--raised); }
 #settings header h1 { flex: 1; font-size: 16px; }
 #settings nav { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-right: 1px solid var(--line); background: var(--raised); }

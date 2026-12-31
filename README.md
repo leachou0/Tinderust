@@ -22,7 +22,7 @@
 - **Swipe, click or use the arrow keys.** Drag slowly or flick. Flick back to cancel.
 - **See the file before you decide.** Photos, videos, sounds, PDFs and text files open right on the card. Videos and sounds have a volume slider.
 - **Nothing is gone for good.** Deleted files go to the Recycle Bin, and Ctrl+Z puts them back.
-- **Important folders are blocked.** Windows, installed apps, code projects and more cannot be opened. See [Safety](#safety).
+- **Important folders are blocked.** Windows and installed apps cannot be opened. AppData, code projects and similar folders show a warning first. See [Safety](#safety).
 - **Your folders on the left.** Downloads, Pictures, Videos, Music, Desktop and Documents, plus any you add.
 - **Look ahead.** The strip at the bottom holds every file that is left, always in order. Scroll it with the mouse wheel, click a file to continue from there, or drag the line above it to make it bigger.
 - **Sort and filter.** Newest, oldest or biggest first. Show only photos, videos, sounds or documents.
@@ -89,11 +89,16 @@ Open **Settings** at the bottom left. Pick a theme and an accent color, or hide 
 
 Tinderust refuses to open:
 
-- Windows, Program Files, AppData and other system folders
-- a whole drive, your whole user folder, or another person's user folder
+- Windows, Program Files and other system folders, including the parts of AppData that belong to Windows
+- a whole drive or another person's user folder
+- network folders and removable drives, where deleted files may skip the Recycle Bin
+
+It shows a warning first, and opens only if you agree:
+
+- AppData, where apps keep their settings and data
+- your whole user folder
 - folders starting with a dot, such as `.ssh`
 - code projects, such as folders with `.git` or `package.json`
-- network folders and removable drives, where deleted files may skip the Recycle Bin
 
 Hidden, system, linked and online-only files are left out. If Windows cannot move a file to the Recycle Bin, the file stays where it is. A file that changed since you opened the folder is not deleted either.
 

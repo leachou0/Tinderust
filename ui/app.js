@@ -157,12 +157,30 @@ async function go(path, name = 'open') {
   try { return await openFolder(path, name, mine, known); }
   finally { if (mine === ticket) { heading = null; drawColumn(); } }
 }
+/** Asks before opening a folder that apps or programs use. Closing the window in any way means no. */
+function confirmFolder({ name, path, warning }) {
+  $('warning-title').textContent = `Open ${name}?`;
+  $('warning-text').textContent = warning;
+  $('warning-path').textContent = path;
+  const box = $('warning');
+  box.returnValue = '';
+  box.showModal();
+  return new Promise((answer) => { box.onclose = () => answer(box.returnValue === 'yes'); });
+}
+$('warning-no').onclick = () => $('warning').close();
+$('warning-yes').onclick = () => $('warning').close('yes');
 async function openFolder(path, name, mine, known) {
   if (known) await Promise.all(known.history.map((h) => h.request)); // so a new scan never lists a file on its way out
   if (mine !== ticket) return false;
   if (known && known !== session && known.queue.length) { session = known; enter(); return true; }
   try {
-    const data = await call(name, { path });
+    let sure = Boolean(known?.sure); // one yes counts until the app closes
+    let data = await call(name, { path, sure });
+    if (data.warning) {
+      if (mine !== ticket || !(await confirmFolder(data))) return false;
+      sure = true;
+      data = await call(name, { path, sure });
+    }
     if (mine !== ticket) return false; // The user has already picked something else.
     const before = opened.get(data.path);
     // A new scan keeps the record of what was done, and leaves out files already marked as kept.
@@ -170,7 +188,7 @@ async function openFolder(path, name, mine, known) {
     const kept = new Set(history.filter((h) => h.action === 'keep').map((h) => `${h.file.name}|${h.file.mtime}`));
     const queue = data.files.filter((f) => !kept.has(`${f.name}|${f.mtime}`)).sort(SORTS[$('order').value]);
     if (name === 'demo') demoPath = data.path;
-    session = Object.assign(before ?? { history, filter: 'all' }, { sid: data.sid, name: name === 'demo' ? 'Demo files' : data.name, path: data.path, files: data.files, queue });
+    session = Object.assign(before ?? { history, filter: 'all' }, { sid: data.sid, name: name === 'demo' ? 'Demo files' : data.name, path: data.path, files: data.files, queue, sure });
     if (!queue.some((f) => session.filter === 'all' || group(f) === session.filter)) session.filter = 'all';
     opened.set(data.path, session);
     enter();
@@ -772,7 +790,7 @@ let resizing;
 addEventListener('resize', () => { menu.hidePopover(); cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => { if (!$('deck').hidden) drawBars(queued()); }); });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('keydown', (e) => {
-  if (settings.open) return; // nothing behind the settings reacts to keys
+  if (settings.open || $('warning').open) return; // nothing behind an open window reacts to keys
   if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettings(); return; }
   if (menu.matches(':popover-open')) return;
   if (e.altKey || e.metaKey || e.shiftKey) return;
@@ -786,7 +804,7 @@ addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'm') player?.mute();
 });
 // Space also "clicks" a focused button on release. Stop that while it controls playback.
-addEventListener('keyup', (e) => { if (e.key === ' ' && player && !settings.open && !$('deck').hidden && !e.target.closest?.('aside, .toolbar')) e.preventDefault(); });
+addEventListener('keyup', (e) => { if (e.key === ' ' && player && !settings.open && !$('warning').open && !$('deck').hidden && !e.target.closest?.('aside, .toolbar')) e.preventDefault(); });
 
 show('welcome');
 showPractice();

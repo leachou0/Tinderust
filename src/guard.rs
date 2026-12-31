@@ -1,4 +1,4 @@
-//! Decides whether a folder may be cleaned. Takes a context so tests can use a made-up PC.
+//! Decides whether a folder may be cleaned: yes, only after a warning, or never. Takes a context so tests can use a made-up PC.
 use std::path::{Path, PathBuf};
 
 const PROJECT_MARKERS: [&str; 8] =
@@ -9,7 +9,10 @@ const ROOT_SYSTEM_NAMES: [&str; 7] =
 pub struct Context {
     pub home: PathBuf,
     pub users_root: PathBuf,
+    /// Never opened, and nothing inside them either.
     pub protected_trees: Vec<PathBuf>,
+    /// App data. Opens after a warning.
+    pub careful_trees: Vec<PathBuf>,
     /// Standard folders such as Downloads. A stray package.json does not lock these.
     pub known: Vec<PathBuf>,
     pub app_dir: Option<PathBuf>,
@@ -37,7 +40,9 @@ pub fn real_path(p: &Path) -> Option<PathBuf> {
     (plain.as_bytes().get(1) == Some(&b':')).then(|| PathBuf::from(plain))
 }
 
-pub fn check(input: &str, ctx: &Context) -> Result<PathBuf, String> {
+/// The real folder, and a warning when the user should confirm first. An error means never.
+/// Every "never" rule runs before the first warning can be returned.
+pub fn check(input: &str, ctx: &Context) -> Result<(PathBuf, Option<String>), String> {
     let no = |reason: &str| Err(reason.to_string());
     const NETWORK: &str = "Network folders are off limits. Files deleted there skip the Recycle Bin.";
     let raw = input.trim().trim_matches('"');
@@ -61,7 +66,7 @@ pub fn check(input: &str, ctx: &Context) -> Result<PathBuf, String> {
 
     // The only exception to the rules below: the exact demo folder this app created.
     if same(&folder, &ctx.demo_dir) {
-        return Ok(folder);
+        return Ok((folder, None));
     }
     if folder.parent().is_none() {
         return no("That is a whole drive. Choose a folder inside it.");
@@ -81,19 +86,25 @@ pub fn check(input: &str, ctx: &Context) -> Result<PathBuf, String> {
     if same(&folder, &ctx.users_root) {
         return no("That holds every user account on this PC.");
     }
-    if same(&folder, &ctx.home) {
-        return no("That is your whole user folder. Choose one inside it, such as Downloads.");
-    }
     if inside(&folder, &ctx.users_root) && !inside(&folder, &ctx.home) {
         return no("That belongs to another user account.");
-    }
-    if segments.iter().any(|s| s.starts_with('.')) {
-        return no("Folders starting with a dot hold settings and keys.");
     }
     let standard = |d: &Path| ctx.known.iter().any(|k| same(d, k));
     // The .exe may be run from Downloads itself, so standard folders stay open.
     if ctx.app_dir.as_ref().is_some_and(|a| same(&folder, a)) && !standard(&folder) {
         return no("That is this app's own folder.");
+    }
+
+    // From here on the folder may be opened, but some folders need a warning first.
+    let warn = |reason: &str| Ok((folder.clone(), Some(reason.to_string())));
+    if ctx.careful_trees.iter().any(|t| inside(&folder, t)) {
+        return warn("This folder is part of AppData, where apps keep their settings and data. Deleting files here can reset or break an app.");
+    }
+    if same(&folder, &ctx.home) {
+        return warn("This is your whole user folder. Some programs keep their settings directly in it.");
+    }
+    if segments.iter().any(|s| s.starts_with('.')) {
+        return warn("Folders starting with a dot hold settings and keys. Deleting files here can break a program or lock you out of an account.");
     }
     for dir in folder.ancestors() {
         if dir.parent().is_none() || same(dir, &ctx.home) || standard(dir) {
@@ -103,11 +114,11 @@ pub fn check(input: &str, ctx: &Context) -> Result<PathBuf, String> {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().to_lowercase();
             if PROJECT_MARKERS.contains(&name.as_str()) || name.ends_with(".sln") {
-                return Err(format!("{} looks like a code project. Deleting single files could break it.", dir.display()));
+                return warn(&format!("{} looks like a code project. Deleting single files can break it.", dir.display()));
             }
         }
     }
-    Ok(folder)
+    Ok((folder, None))
 }
 
 #[cfg(test)]
@@ -119,7 +130,7 @@ mod tests {
     impl Pc {
         fn new(tag: &str) -> Pc {
             let root = std::env::temp_dir().join(format!("swipe-guard-{}-{tag}", std::process::id()));
-            for d in ["Windows/System32", "WindowsStuff", "Users/me/Downloads/sub", "Users/me/AppData/Local/x", "Users/me/.ssh",
+            for d in ["Windows/System32", "WindowsStuff", "Users/me/Downloads/sub", "Users/me/AppData/Local/x", "Users/me/AppData/Local/Microsoft/.keys", "Users/me/.ssh",
                 "Users/me/code/app/src/img", "Users/me/code/app/.git", "Users/other/Pictures", "Users/me2/Pictures", "app", "demo/inner", "Photos"] {
                 fs::create_dir_all(root.join(d)).unwrap();
             }
@@ -131,18 +142,23 @@ mod tests {
             assert!(made.status.success());
             let ctx = Context {
                 home: root.join(r"Users\me"), users_root: root.join("Users"),
-                protected_trees: vec![root.join("Windows"), root.join(r"Users\me\AppData")],
+                protected_trees: vec![root.join("Windows"), root.join(r"Users\me\AppData\Local\Microsoft")],
+                careful_trees: vec![root.join(r"Users\me\AppData")],
                 known: vec![root.join(r"Users\me\Downloads")], app_dir: Some(root.join("app")),
                 demo_dir: root.join("demo"), is_fixed_drive: |_| true,
             };
             Pc(root, ctx)
         }
-        fn try_(&self, p: &str) -> Result<PathBuf, String> {
+        fn try_(&self, p: &str) -> Result<(PathBuf, Option<String>), String> {
             check(&format!("{}\\{p}", self.0.display()), &self.1)
         }
         fn no(&self, p: &str, why: &str) {
             let e = self.try_(p).expect_err(p);
             assert!(e.contains(why), "{p}: {e}");
+        }
+        fn warns(&self, p: &str, why: &str) {
+            let warning = self.try_(p).expect(p).1.expect(p);
+            assert!(warning.contains(why), "{p}: {warning}");
         }
     }
     impl Drop for Pc {
@@ -156,28 +172,34 @@ mod tests {
     fn allows_ordinary_folders() {
         let pc = Pc::new("ok");
         for p in [r"Users\me\Downloads", r"Users\me\Downloads\sub", "Photos", "WindowsStuff", "demo"] {
-            assert!(pc.try_(p).is_ok(), "{p}: {:?}", pc.try_(p));
+            assert!(matches!(pc.try_(p), Ok((_, None))), "{p}: {:?}", pc.try_(p));
         }
     }
     #[test]
     fn blocks_protected_trees_however_they_are_written() {
         let pc = Pc::new("trees");
-        for p in ["Windows", "WINDOWS", "Windows\\", "windows/system32", r"Photos\..\Windows", r"Users\me\AppData\Local\x", r"Users\me\Downloads\sneaky"] {
+        for p in ["Windows", "WINDOWS", "Windows\\", "windows/system32", r"Photos\..\Windows", r"Users\me\AppData\Local\Microsoft", r"Users\me\AppData\Local\Microsoft\.keys", r"Users\me\Downloads\sneaky"] {
             pc.no(p, "need");
         }
     }
     #[test]
-    fn blocks_accounts_dot_folders_projects_and_own_folder() {
+    fn blocks_accounts_and_own_folder() {
         let pc = Pc::new("rest");
         pc.no("Users", "every user");
-        pc.no(r"Users\me", "whole user folder");
         pc.no(r"Users\other\Pictures", "another user");
         pc.no(r"Users\me2\Pictures", "another user");
-        pc.no(r"Users\me\.ssh", "dot");
-        pc.no(r"Users\me\code\app\src\img", "code project");
         pc.no("app", "own folder");
         pc.no("nope", "does not exist");
         pc.no(r"Users\me\package.json", "is a file");
+    }
+    #[test]
+    fn warns_about_app_data_dot_folders_projects_and_the_user_folder() {
+        let pc = Pc::new("warn");
+        pc.warns(r"Users\me", "whole user folder");
+        pc.warns(r"Users\me\AppData", "AppData");
+        pc.warns(r"users\ME\appdata\Local\x", "AppData");
+        pc.warns(r"Users\me\.ssh", "dot");
+        pc.warns(r"Users\me\code\app\src\img", "code project");
     }
     #[test]
     fn blocks_roots_network_other_drives_and_bad_input() {

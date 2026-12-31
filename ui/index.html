@@ -106,6 +106,14 @@
   </section>
 </dialog>
 
+<dialog id="warning" role="alertdialog" aria-labelledby="warning-title" aria-describedby="warning-text">
+  <h1 id="warning-title"></h1>
+  <p id="warning-text"></p>
+  <p class="where-to" id="warning-path"></p>
+  <p>Deleted files go to the Recycle Bin, so you can still put them back.</p>
+  <div><button id="warning-no" class="plain" autofocus>Cancel</button><button id="warning-yes" class="plain risky">Open anyway</button></div>
+</dialog>
+
 <div id="toast" role="status"></div>
 <div id="edges"></div>
 <script src="/app.js"></script>

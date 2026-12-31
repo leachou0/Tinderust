@@ -14,7 +14,8 @@ use windows::Win32::UI::Shell::*;
 enum State { Here, Busy, Gone(Option<PathBuf>) }
 #[derive(Clone)]
 struct Item { path: PathBuf, size: u64, mtime: u64, state: State }
-struct Session { folder: PathBuf, files: HashMap<u64, Item> }
+/// sure: the user read the warning about this folder and opened it anyway.
+struct Session { folder: PathBuf, sure: bool, files: HashMap<u64, Item> }
 
 pub struct App {
     ctx: guard::Context,
@@ -94,14 +95,18 @@ impl App {
         let home = real(shell::known_folder(&FOLDERID_Profile).expect("no user folder"));
         let mut trees: Vec<PathBuf> = [
             &FOLDERID_Windows, &FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86, &FOLDERID_ProgramData,
-            &FOLDERID_LocalAppData, &FOLDERID_RoamingAppData,
         ].into_iter().filter_map(shell::known_folder).map(real).collect();
-        trees.push(home.join("AppData"));
+        let mut careful: Vec<PathBuf> = [&FOLDERID_LocalAppData, &FOLDERID_RoamingAppData].into_iter().filter_map(shell::known_folder).map(real).collect();
+        // Windows keeps its own data in here, such as saved passwords and keys.
+        trees.extend(careful.iter().map(|d| real(d.join("Microsoft"))));
+        trees.push(real(data_dir.to_path_buf()));
+        careful.push(home.join("AppData"));
         App {
             ctx: guard::Context {
                 users_root: home.parent().map(Path::to_path_buf).unwrap_or_else(|| home.clone()),
                 home,
                 protected_trees: trees,
+                careful_trees: careful,
                 known: places.iter().map(|p| p.1.clone()).collect(),
                 app_dir: std::env::current_exe().ok().and_then(|e| Some(real(e.parent()?.into()))),
                 demo_dir: real(demo_dir),
@@ -115,8 +120,13 @@ impl App {
     }
     fn id(&self) -> u64 { self.next_id.fetch_add(1, Ordering::Relaxed) }
 
-    fn open(&self, input: &str) -> Reply {
-        let folder = guard::check(input, &self.ctx)?;
+    /// Opens a folder. When it needs a warning and the user has not agreed yet, only the warning comes back.
+    fn open(&self, input: &str, sure: bool) -> Reply {
+        let (folder, warning) = guard::check(input, &self.ctx)?;
+        let name = folder.file_name().map(|n| n.to_string_lossy().into_owned());
+        if let Some(warning) = warning.filter(|_| !sure) {
+            return Ok(Body::Json(json!({ "warning": warning, "name": name, "path": folder })));
+        }
         let (found, skipped) = list(&folder).map_err(|_| "That folder cannot be opened.")?;
         let files: HashMap<u64, Item> = found.into_iter().map(|f| (self.id(), f)).collect();
         let shown: Vec<Value> = files.iter().map(|(id, f)| {
@@ -125,9 +135,8 @@ impl App {
                 "mtime": f.mtime / 1_000_000, "kind": kind, "direct": mime.is_some() })
         }).collect();
         let sid = self.id();
-        let name = folder.file_name().map(|n| n.to_string_lossy().into_owned());
         let reply = json!({ "sid": sid, "name": name, "path": folder, "files": shown, "skipped": skipped });
-        self.sessions.lock().unwrap().insert(sid, Session { folder, files });
+        self.sessions.lock().unwrap().insert(sid, Session { folder, sure, files });
         Ok(Body::Json(reply))
     }
     fn find(&self, sid: u64, id: u64) -> Result<(PathBuf, Item), String> {
@@ -139,24 +148,25 @@ impl App {
         if let Some(f) = self.sessions.lock().unwrap().get_mut(&sid).and_then(|s| s.files.get_mut(&id)) { f.state = state; }
     }
     /// Checks and marks in one step, so the same file is never handled twice at once.
-    fn claim(&self, sid: u64, id: u64, ready: fn(&State) -> bool, otherwise: &str) -> Result<(PathBuf, Item), String> {
+    fn claim(&self, sid: u64, id: u64, ready: fn(&State) -> bool, otherwise: &str) -> Result<(PathBuf, bool, Item), String> {
         let mut s = self.sessions.lock().unwrap();
         let session = s.get_mut(&sid).ok_or(STALE)?;
-        let folder = session.folder.clone();
+        let (folder, sure) = (session.folder.clone(), session.sure);
         let file = session.files.get_mut(&id).ok_or(STALE)?;
         if !ready(&file.state) { return Err(otherwise.into()); }
         let before = file.clone();
         file.state = State::Busy;
-        Ok((folder, before))
+        Ok((folder, sure, before))
     }
-    fn recheck(&self, folder: &Path) -> Result<(), String> {
-        let now = guard::check(&folder.to_string_lossy(), &self.ctx)?;
+    fn recheck(&self, folder: &Path, sure: bool) -> Result<(), String> {
+        let (now, warning) = guard::check(&folder.to_string_lossy(), &self.ctx)?;
+        if let Some(warning) = warning.filter(|_| !sure) { return Err(warning); }
         if guard::same(&now, folder) { Ok(()) } else { Err("The folder has moved. Open it again.".into()) }
     }
     fn delete(&self, sid: u64, id: u64) -> Reply {
-        let (folder, file) = self.claim(sid, id, |s| *s == State::Here, "That file is already being handled.")?;
+        let (folder, sure, file) = self.claim(sid, id, |s| *s == State::Here, "That file is already being handled.")?;
         let run = || {
-            self.recheck(&folder)?;
+            self.recheck(&folder, sure)?;
             let m = std::fs::symlink_metadata(&file.path).map_err(|_| "It is no longer in the folder.")?;
             if !m.is_file() || !guard::real_path(&file.path).is_some_and(|p| guard::same(&p, &file.path)) {
                 return Err("It is no longer a regular file.".to_string());
@@ -174,9 +184,9 @@ impl App {
         }
     }
     fn undo(&self, sid: u64, id: u64) -> Reply {
-        let (folder, file) = self.claim(sid, id, |s| matches!(s, State::Gone(Some(_))), "It cannot be put back from here. Check the Recycle Bin.")?;
+        let (folder, sure, file) = self.claim(sid, id, |s| matches!(s, State::Gone(Some(_))), "It cannot be put back from here. Check the Recycle Bin.")?;
         let State::Gone(Some(bin)) = &file.state else { unreachable!() };
-        match self.recheck(&folder).and_then(|_| shell::restore(bin, &file.path)) {
+        match self.recheck(&folder, sure).and_then(|_| shell::restore(bin, &file.path)) {
             Ok(()) => { self.set(sid, id, State::Here); Ok(Body::Json(json!({}))) }
             Err(e) => { self.set(sid, id, file.state.clone()); Err(e) }
         }
@@ -190,8 +200,8 @@ impl App {
                 json!({ "label": label, "path": path, "count": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
             }).collect())),
             "pick" => Ok(Body::Json(json!({ "path": shell::pick_folder(self.owner).map_err(|e| format!("The folder window did not open. {}", e.message()))? }))),
-            "open" => self.open(body["path"].as_str().unwrap_or("")),
-            "demo" => { demo::fill(&self.ctx.demo_dir); self.open(&self.ctx.demo_dir.to_string_lossy()) }
+            "open" => self.open(body["path"].as_str().unwrap_or(""), body["sure"] == true),
+            "demo" => { demo::fill(&self.ctx.demo_dir); self.open(&self.ctx.demo_dir.to_string_lossy(), false) }
             "delete" => self.delete(num("sid"), num("id")),
             "undo" => self.undo(num("sid"), num("id")),
             "reveal" => { shell::reveal(&self.find(num("sid"), num("id"))?.1.path); Ok(Body::Json(json!({}))) }
@@ -271,10 +281,14 @@ mod tests {
         with_app("real", |app| {
             let env = |k: &str| std::env::var(k).unwrap();
             for p in ["C:\\".into(), "C:\\Users".into(), env("SystemRoot"), env("SystemRoot") + "\\System32", env("ProgramFiles"), env("ProgramData"),
-                env("USERPROFILE"), env("APPDATA"), env("LOCALAPPDATA"), env("TEMP"), env("USERPROFILE") + "\\.cargo"] {
-                assert!(app.call("open", &json!({ "path": p })).is_err(), "{p} was allowed");
+                env("APPDATA") + "\\Microsoft", env("LOCALAPPDATA") + "\\Microsoft\\Windows"] {
+                assert!(app.call("open", &json!({ "path": p, "sure": true })).is_err(), "{p} was allowed");
             }
-            for (label, path) in &app.places { assert!(guard::check(&path.to_string_lossy(), &app.ctx).is_ok(), "{label} was blocked"); }
+            for p in [env("USERPROFILE"), env("APPDATA"), env("LOCALAPPDATA"), env("TEMP")] {
+                let reply = value(app.call("open", &json!({ "path": p })));
+                assert!(reply["warning"].is_string() && reply["files"].is_null() && reply["sid"].is_null(), "{p} opened without a warning");
+            }
+            for (label, path) in &app.places { assert!(matches!(guard::check(&path.to_string_lossy(), &app.ctx), Ok((_, None))), "{label} was not open"); }
         });
     }
     #[test]
@@ -294,6 +308,30 @@ mod tests {
                 assert!(app.call("undo", &r).is_err());
                 assert_eq!(std::fs::read(&path).unwrap(), before);
             }
+        });
+    }
+    #[test]
+    fn a_warned_folder_opens_and_deletes_only_after_a_yes() {
+        with_app("warned", |app| {
+            // The temporary folder is inside AppData, so it needs a warning.
+            let dir = std::env::temp_dir().join(format!("swipe-warned-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("a.txt");
+            std::fs::write(&path, "a").unwrap();
+            assert!(value(app.call("open", &json!({ "path": dir })))["warning"].is_string());
+            assert!(value(app.call("open", &json!({ "path": dir, "sure": "yes" })))["warning"].is_string());
+            let s = value(app.call("open", &json!({ "path": dir, "sure": true })));
+            let r = pick(&s, "a.txt");
+            // Without the yes on record, the delete itself is refused too.
+            app.sessions.lock().unwrap().get_mut(&s["sid"].as_u64().unwrap()).unwrap().sure = false;
+            assert!(app.call("delete", &r).err().unwrap().contains("AppData"));
+            assert!(path.exists());
+            app.sessions.lock().unwrap().get_mut(&s["sid"].as_u64().unwrap()).unwrap().sure = true;
+            value(app.call("delete", &r));
+            assert!(!path.exists());
+            value(app.call("undo", &r));
+            assert!(path.exists());
+            std::fs::remove_dir_all(dir).unwrap();
         });
     }
     #[test]

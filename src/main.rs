@@ -3,7 +3,9 @@ mod app;
 mod demo;
 mod guard;
 mod install;
+mod memory;
 mod shell;
+mod twins;
 mod update;
 
 use app::{App, Body};
@@ -135,6 +137,7 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
     let updates = app.clone();
     // Deletes run one at a time. Thumbnails and the folder window never hold them up.
     let (deletes, dialogs, thumbs, setup) = (shell::Pool::new(1), shell::Pool::new(1), shell::Pool::new(4), shell::Pool::new(1));
+    let (memory, twins) = (shell::Pool::new(1), shell::Pool::new(1));
 
     let mut context = WebContext::new(Some(data_dir.join("WebView2")));
     let _webview = WebViewBuilder::new_with_web_context(&mut context)
@@ -144,7 +147,7 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
             if req.method() == "POST" {
                 let Some(name) = path.strip_prefix("/api/").map(str::to_string) else { return responder.respond(finish(Err("Not found".into()))) };
                 let body = serde_json::from_slice(req.body()).unwrap_or_default();
-                let pool = match name.as_str() { "delete" | "undo" => &deletes, "pick" => &dialogs, "update_check" | "update_download" | "install" | "remove" => &setup, _ => &thumbs };
+                let pool = match name.as_str() { "delete" | "undo" => &deletes, "pick" => &dialogs, "update_check" | "update_download" | "install" | "remove" => &setup, "keep" | "forget" => &memory, "twins" => &twins, _ => &thumbs };
                 return pool.run(move || responder.respond(finish(app.call(&name, &body))));
             }
             let (sid, id, number) = (query(&req, "sid"), query(&req, "id"), query(&req, "n") as u32);
@@ -152,6 +155,7 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
                 "/" => responder.respond(reply(200, "text/html; charset=utf-8", PAGE_RULES, None, if mode == Mode::App { include_bytes!("../ui/index.html").as_slice() } else { include_bytes!("../ui/setup.html").as_slice() })),
                 "/app.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/app.js").as_slice())),
                 "/setup.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/setup.js").as_slice())),
+                "/words.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/words.js").as_slice())),
                 "/office.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/office.js").as_slice())),
                 "/theme.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/theme.js").as_slice())),
                 "/style.css" => responder.respond(reply(200, "text/css; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/style.css").as_slice())),

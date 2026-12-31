@@ -1,4 +1,5 @@
 //! Sessions and requests. The page only ever refers to files by id, never by path.
+use crate::{memory::Memory, twins::Finder};
 use crate::{demo, guard, install, shell, update};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -25,6 +26,8 @@ pub struct App {
     pub owner: isize,
     data_dir: PathBuf,
     pub updater: update::Updater,
+    memory: Memory,
+    twins: Finder,
 }
 
 const STALE: &str = "This list is out of date. Open the folder again.";
@@ -76,6 +79,8 @@ fn kind(p: &Path) -> (&'static str, Option<&'static str>) {
         _ => ("other", None),
     }
 }
+
+fn name_of(p: &Path) -> String { p.file_name().unwrap_or_default().to_string_lossy().into_owned() }
 
 /// True for the start of a UTF-8 or UTF-16 text file. Its last character may be cut in half.
 fn looks_like_text(start: &[u8]) -> bool {
@@ -137,6 +142,8 @@ impl App {
             owner: 0,
             data_dir: data_dir.to_path_buf(),
             updater: Default::default(),
+            memory: Memory::new(data_dir),
+            twins: Finder::default(),
         }
     }
     fn id(&self) -> u64 { self.next_id.fetch_add(1, Ordering::Relaxed) }
@@ -149,11 +156,13 @@ impl App {
             return Ok(Body::Json(json!({ "warning": warning, "name": name, "path": folder })));
         }
         let (found, skipped) = list(&folder).map_err(|_| "That folder cannot be opened.")?;
+        let kept = self.memory.kept(&folder);
         let files: HashMap<u64, Item> = found.into_iter().map(|f| (self.id(), f)).collect();
         let shown: Vec<Value> = files.iter().map(|(id, f)| {
             let (kind, mime) = kind(&f.path);
-            json!({ "id": id, "name": f.path.file_name().unwrap().to_string_lossy(), "size": f.size,
-                "mtime": f.mtime / 1_000_000, "kind": kind, "direct": mime.is_some() })
+            let name = name_of(&f.path);
+            json!({ "id": id, "name": name, "size": f.size, "mtime": f.mtime / 1_000_000, "kind": kind, "direct": mime.is_some(),
+                "kept": kept(&name, f.size, f.mtime) })
         }).collect();
         let sid = self.id();
         let reply = json!({ "sid": sid, "name": name, "path": folder, "files": shown, "skipped": skipped });
@@ -184,7 +193,32 @@ impl App {
         if let Some(warning) = warning.filter(|_| !sure) { return Err(warning); }
         if guard::same(&now, folder) { Ok(()) } else { Err("The folder has moved. Open it again.".into()) }
     }
-    fn delete(&self, sid: u64, id: u64) -> Reply {
+    /// Demo files are for practice, so nothing about them is remembered.
+    fn remembers(&self, folder: &Path) -> bool { !guard::same(folder, &self.ctx.demo_dir) }
+    /// True while the file is in its folder, exactly as it was when the list was made.
+    fn intact(&self, sid: u64, id: u64) -> bool {
+        self.find(sid, id).is_ok_and(|(_, f)| f.state == State::Here
+            && std::fs::symlink_metadata(&f.path).is_ok_and(|m| m.is_file() && m.len() == f.size && mtime(&m) == f.mtime))
+    }
+    fn keep(&self, sid: u64, ids: &[u64]) -> Reply {
+        let (folder, files) = {
+            let s = self.sessions.lock().unwrap();
+            let session = s.get(&sid).ok_or(STALE)?;
+            (session.folder.clone(), ids.iter().filter_map(|id| session.files.get(id)).map(|f| (name_of(&f.path), f.size, f.mtime)).collect::<Vec<_>>())
+        };
+        if self.remembers(&folder) { self.memory.keep(&folder, &files)?; }
+        Ok(Body::Json(json!({})))
+    }
+    fn find_twins(&self, sid: u64) -> Reply {
+        let files = {
+            let s = self.sessions.lock().unwrap();
+            s.get(&sid).ok_or(STALE)?.files.iter().filter(|(_, f)| f.state == State::Here).map(|(id, f)| (*id, f.path.clone(), f.size)).collect()
+        };
+        Ok(Body::Json(json!({ "groups": self.twins.find(files) })))
+    }
+    /// `twin` is the identical copy that stays. Without it in place, this one is not deleted.
+    fn delete(&self, sid: u64, id: u64, twin: Option<u64>) -> Reply {
+        if twin.is_some_and(|t| t == id || !self.intact(sid, t)) { return Err("The copy you chose to keep has changed or is gone.".into()); }
         let (folder, sure, file) = self.claim(sid, id, |s| *s == State::Here, "That file is already being handled.")?;
         let run = || {
             self.recheck(&folder, sure)?;
@@ -199,7 +233,11 @@ impl App {
             Ok(bin) => {
                 let can_undo = bin.is_some();
                 self.set(sid, id, State::Gone(bin));
-                Ok(Body::Json(json!({ "canUndo": can_undo })))
+                if self.remembers(&folder) {
+                    let _ = self.memory.forget(&folder, &[name_of(&file.path)]);
+                    self.memory.count(file.size, false);
+                }
+                Ok(Body::Json(json!({ "canUndo": can_undo, "total": self.memory.total() })))
             }
             Err(e) => { self.set(sid, id, State::Here); Err(e) }
         }
@@ -208,7 +246,11 @@ impl App {
         let (folder, sure, file) = self.claim(sid, id, |s| matches!(s, State::Gone(Some(_))), "It cannot be put back from here. Check the Recycle Bin.")?;
         let State::Gone(Some(bin)) = &file.state else { unreachable!() };
         match self.recheck(&folder, sure).and_then(|_| shell::restore(bin, &file.path)) {
-            Ok(()) => { self.set(sid, id, State::Here); Ok(Body::Json(json!({}))) }
+            Ok(()) => {
+                self.set(sid, id, State::Here);
+                if self.remembers(&folder) { self.memory.count(file.size, true); }
+                Ok(Body::Json(json!({ "total": self.memory.total() })))
+            }
             Err(e) => { self.set(sid, id, file.state.clone()); Err(e) }
         }
     }
@@ -217,11 +259,15 @@ impl App {
         let num = |k: &str| body[k].as_u64().unwrap_or(0);
         match name {
             "places" => Ok(Body::Json(self.places.iter().map(|(label, path)| {
-                let files = list(path).map(|l| l.0).unwrap_or_default();
+                let mut files = list(path).map(|l| l.0).unwrap_or_default();
+                if body["remember"] == true {
+                    let kept = self.memory.kept(path);
+                    files.retain(|f| !kept(&name_of(&f.path), f.size, f.mtime));
+                }
                 json!({ "label": label, "path": path, "count": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
             }).collect())),
             "pick" => Ok(Body::Json(json!({ "path": shell::pick_folder(self.owner).map_err(|e| format!("The folder window did not open. {}", e.message()))? }))),
-            "about" => Ok(Body::Json(json!({ "version": update::version(), "installed": install::is_installed() }))),
+            "about" => Ok(Body::Json(json!({ "version": update::version(), "installed": install::is_installed(), "total": self.memory.total() }))),
             "update_check" => self.updater.check().map(Body::Json),
             "update_download" => self.updater.download().map(|_| Body::Json(json!({}))),
             "update_progress" => Ok(Body::Json(json!({ "done": self.updater.progress() }))),
@@ -237,7 +283,15 @@ impl App {
             "pages" => Ok(Body::Json(json!({ "count": shell::pdf_count(self.regular(num("sid"), num("id"))?).map_err(|e| e.message())? }))),
             "open" => self.open(body["path"].as_str().unwrap_or(""), body["sure"] == true),
             "demo" => { demo::fill(&self.ctx.demo_dir); self.open(&self.ctx.demo_dir.to_string_lossy(), false) }
-            "delete" => self.delete(num("sid"), num("id")),
+            "delete" => self.delete(num("sid"), num("id"), body["twin"].as_u64()),
+            "keep" => self.keep(num("sid"), &body["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<_>>()).unwrap_or_default()),
+            "forget" => {
+                let names: Vec<String> = body["names"].as_array().map(|a| a.iter().filter_map(|n| Some(n.as_str()?.to_string())).collect()).unwrap_or_default();
+                self.memory.forget(Path::new(body["path"].as_str().unwrap_or("")), &names).map(|_| Body::Json(json!({})))
+            }
+            "twins" => self.find_twins(num("sid")),
+            "twins_progress" => Ok(Body::Json(json!({ "done": self.twins.progress() }))),
+            "twins_stop" => { self.twins.stop(); Ok(Body::Json(json!({}))) }
             "undo" => self.undo(num("sid"), num("id")),
             "reveal" => { shell::reveal(&self.find(num("sid"), num("id"))?.1.path); Ok(Body::Json(json!({}))) }
             _ => Err("Not found".into()),
@@ -397,6 +451,36 @@ mod tests {
             assert!(path.exists());
             assert!(app.call("delete", &json!({ "sid": s["sid"], "id": 999999 })).is_err());
             assert!(app.call("delete", &json!({ "sid": "x", "id": "../x" })).is_err());
+        });
+    }
+    #[test]
+    fn kept_files_are_marked_and_a_twin_needs_its_other_copy() {
+        with_app("twin", |app| {
+            let dir = std::env::temp_dir().join(format!("swipe-twin-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            for (name, text) in [("a.txt", "same"), ("a (1).txt", "same"), ("b.txt", "other")] { std::fs::write(dir.join(name), text).unwrap(); }
+            let open = || value(app.call("open", &json!({ "path": dir, "sure": true })));
+            let kept = |s: &Value, name: &str| s["files"].as_array().unwrap().iter().find(|f| f["name"] == name).unwrap()["kept"] == true;
+            let s = open();
+            let (a, copy, b) = (pick(&s, "a.txt")["id"].clone(), pick(&s, "a (1).txt")["id"].clone(), pick(&s, "b.txt")["id"].clone());
+            value(app.call("keep", &json!({ "sid": s["sid"], "ids": [a, b] })));
+            let again = open();
+            assert!(kept(&again, "a.txt") && kept(&again, "b.txt") && !kept(&again, "a (1).txt"));
+            value(app.call("forget", &json!({ "path": s["path"], "names": ["b.txt"] })));
+            assert!(!kept(&open(), "b.txt"));
+            let groups = value(app.call("twins", &json!({ "sid": s["sid"] })))["groups"].clone();
+            assert_eq!(groups.as_array().unwrap().len(), 1);
+            // The copy to keep must be another file, and still there.
+            assert!(app.call("delete", &json!({ "sid": s["sid"], "id": copy, "twin": copy })).is_err());
+            std::fs::rename(dir.join("a.txt"), dir.join("moved.txt")).unwrap();
+            assert!(app.call("delete", &json!({ "sid": s["sid"], "id": copy, "twin": a })).is_err());
+            assert!(dir.join("a (1).txt").exists());
+            std::fs::rename(dir.join("moved.txt"), dir.join("a.txt")).unwrap();
+            let done = value(app.call("delete", &json!({ "sid": s["sid"], "id": copy, "twin": a })));
+            assert_eq!(done["total"], json!({ "files": 1, "bytes": 4 }));
+            assert!(app.call("delete", &json!({ "sid": s["sid"], "id": a, "twin": copy })).is_err(), "both copies must never go");
+            assert_eq!(value(app.call("undo", &json!({ "sid": s["sid"], "id": copy })))["total"], json!({ "files": 0, "bytes": 0 }));
+            std::fs::remove_dir_all(dir).unwrap();
         });
     }
     #[test]

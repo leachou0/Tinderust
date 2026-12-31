@@ -234,7 +234,7 @@ const Office = (() => {
     const paper = make('article', 'doc-paper');
     blocks(body, paper);
     view.append(paper);
-    if (left <= 0) note(view, 'This is the start of a longer document.');
+    if (left <= 0) note(view, t('This is the start of a longer document.'));
   }
 
   // ---- PowerPoint ----
@@ -412,7 +412,7 @@ const Office = (() => {
         }
       }
       function grid(tbl, box, from) {
-        if (!tbl) { box.classList.add('doc-chart'); box.append(make('span', '', 'Chart or diagram')); return; }
+        if (!tbl) { box.classList.add('doc-chart'); box.append(make('span', '', t('Chart or diagram'))); return; }
         const t = make('table'), widths = kids(kid(tbl, 'tblGrid'), 'gridCol').map((c) => num(c, 'w') || 1), total = widths.reduce((a, b) => a + b, 0);
         for (const [i, tr] of kids(tbl, 'tr').entries()) {
           const row = make('tr');
@@ -445,7 +445,7 @@ const Office = (() => {
       const page = await slide(path).catch(() => null);
       if (page) view.append(page);
     }
-    if (order.length > most) note(view, `Showing the first ${most} of ${order.length} slides.`);
+    if (order.length > most) note(view, t('Showing the first {n} of {all} slides.', { n: most, all: order.length }));
   }
 
   // ---- Tables ----
@@ -504,10 +504,10 @@ const Office = (() => {
         rows.push([num(row, 'r') ?? r + 1, cells]);
       }
       view.append(make('h4', 'doc-name', name));
-      if (rows.length) table(rows, view); else note(view, 'This sheet is empty.');
-      if (found.length > ROWS) note(view, `Showing the first ${ROWS} rows.`);
+      if (rows.length) table(rows, view); else note(view, t('This sheet is empty.'));
+      if (found.length > ROWS) note(view, t('Showing the first {n} rows.', { n: ROWS }));
     }
-    if (sheets.length > 8) note(view, `Showing the first 8 of ${sheets.length} sheets.`);
+    if (sheets.length > 8) note(view, t('Showing the first {n} of {all} sheets.', { n: 8, all: sheets.length }));
   }
   function csv(view, text) {
     const top = text.slice(0, text.indexOf('\n') < 0 ? undefined : text.indexOf('\n')), mark = [',', ';', '\t'].reduce((a, b) => (top.split(b).length > top.split(a).length ? b : a));
@@ -523,7 +523,7 @@ const Office = (() => {
     }
     if (rows.length < ROWS && (cell || row.length)) rows.push([...row, cell]);
     table(rows.map((r, i) => [i + 1, r.map((v) => [v, /^\s*-?[\d.,]+\s*%?\s*$/.test(v)])]), view);
-    if (rows.length >= ROWS) note(view, `Showing the first ${ROWS} rows.`);
+    if (rows.length >= ROWS) note(view, t('Showing the first {n} rows.', { n: ROWS }));
   }
 
   // ---- OpenDocument ----
@@ -567,7 +567,7 @@ const Office = (() => {
           number += times;
         }
         view.append(make('h4', 'doc-name', attr(t, 'name') ?? 'Sheet'));
-        if (rows.length) table(rows, view); else note(view, 'This sheet is empty.');
+        if (rows.length) table(rows, view); else note(view, t('This sheet is empty.'));
       }
     } else for (const part of body.localName === 'presentation' ? kids(body, 'page').slice(0, 80) : [body]) { const paper = make('article', 'doc-paper'); blocks(part, paper); view.append(paper); }
   }
@@ -587,21 +587,21 @@ const Office = (() => {
       for (const n of page.querySelectorAll('h1, h2, h3, h4, p, li')) { const text = n.textContent.trim(); if (text && left-- > 0) paper.append(make('p', /^H/.test(n.tagName) ? 'doc-head' : '', text)); }
     }
     view.append(paper);
-    if (left <= 0) note(view, 'This is the start of the book.');
+    if (left <= 0) note(view, t('This is the start of the book.'));
   }
   function listing(view, files, count, say) {
     const box = make('div', 'doc-list'), most = 1000, total = files.reduce((n, f) => n + f[1], 0);
-    box.append(make('p', '', `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'} inside, ${say(total)} when unpacked`));
+    box.append(make('p', '', t(count === 1 ? '{n} file inside, {size} when unpacked' : '{n} files inside, {size} when unpacked', { n: count.toLocaleString(language), size: say(total) })));
     const list = make('ul');
     for (const [name, size] of files.slice(0, most)) { const li = make('li'), cut = name.lastIndexOf('/') + 1, b = make('b'); b.append(make('i', '', name.slice(0, cut)), name.slice(cut)); b.title = name; li.append(b, make('span', '', say(size))); list.append(li); }
     box.append(list);
-    if (files.length > most) note(box, `Showing the first ${most.toLocaleString()} files.`);
+    if (files.length > most) note(box, t('Showing the first {n} files.', { n: most.toLocaleString(language) }));
     view.append(box);
   }
   async function zip(view, source, size, say) {
     const z = await openZip(source, size), files = [...z.files].filter(([name]) => !name.endsWith('/'));
     listing(view, files.map(([name, f]) => [name, f.size]), files.length, say);
-    if (files.some(([, f]) => f.locked)) note(view, 'A password is needed to unpack this.');
+    if (files.some(([, f]) => f.locked)) note(view, t('A password is needed to unpack this.'));
   }
   /** Lines from Windows' tar: rights, links, owner, group, size, month, day, time, name. */
   function archive(view, text, say) {

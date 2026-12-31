@@ -25,11 +25,15 @@
 - **Important folders are blocked.** Windows and installed apps cannot be opened. AppData, code projects and similar folders show a warning first. See [Safety](#safety).
 - **Your folders on the left.** Downloads, Pictures, Videos, Music, Desktop and Documents, plus any you add.
 - **Look ahead.** The strip at the bottom holds every file that is left, always in order. Scroll it with the mouse wheel, click a file to continue from there, or drag the line above it to make it bigger.
-- **Sort and filter.** Newest, oldest or biggest first. Show only photos, videos, sounds or documents.
+- **Remembers what you kept.** Files you keep stay hidden the next time you open the folder. See [Kept files](#kept-files).
+- **Find duplicates.** Identical files side by side, and you pick which one stays. See [Duplicates](#duplicates).
+- **Search and filter.** Search by name, or show only photos, videos, sounds, documents, files older than 6 months, files over 100 MB or old installers. Newest, oldest or biggest first.
+- **Several at once.** Select files in the bottom strip and delete or keep them together. One Ctrl+Z brings them all back.
 - **Themes.** Light, dark or the same as Windows, with six accent colors or your own.
+- **Four languages.** English, Turkish, French and Spanish, with more to come. Follows Windows, or choose one in **Settings > Language**.
 - **Practice mode.** Try the app on Demo files first. Turn it off in Settings when you no longer need it.
 - **Updates itself.** When a new version is out, choose **Update now** or **Update later**. The app downloads it, restarts, and brings you back to the same file.
-- **Small.** About 1.8 MB, written in Rust.
+- **Small.** About 1.9 MB, written in Rust.
 
 <div align="center">
 <img src="docs/shot-delete.png" alt="A card dragged to the left with a red Delete label" width="49%">
@@ -63,6 +67,8 @@ To try it without risk, choose **Demo files** first. They are throwaway files ma
 | <kbd>←</kbd> | Delete (move to the Recycle Bin) |
 | <kbd>→</kbd> | Keep |
 | <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Undo |
+| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search names |
+| <kbd>Ctrl</kbd> + click | Select a file in the strip. <kbd>Shift</kbd> + click selects a range |
 | <kbd>Space</kbd> | Play or pause |
 | <kbd>↑</kbd> / <kbd>↓</kbd> | Skip 5 seconds forward or back, or scroll a document |
 | <kbd>M</kbd> | Sound on or off |
@@ -74,6 +80,27 @@ Holding an arrow key acts on one file only. Files inside subfolders are not show
 <img src="docs/shot-video.png" alt="A video playing on the card" width="49%">
 <img src="docs/shot-review.png" alt="The list of deleted files, each with a Put back button" width="49%">
 </div>
+
+### Kept files
+
+When you open a folder again, files you kept before stay hidden, even after a restart. Press **Show kept before** under the folder name to see them. A file that changed comes up again.
+
+You can turn this off under **Settings > Preferences**. Demo files are never remembered.
+
+### Duplicates
+
+Press **Find duplicates** to compare the files in the open folder. The app compares the whole content, not only names or sizes.
+
+For each group it suggests keeping the file whose name has no "(1)" or "Copy". If that leaves several, it suggests the oldest one. Click a file to change that. At least one copy always stays, and the app checks that this copy is still there before it deletes the others. Files in subfolders are not compared.
+
+<div align="center">
+<img src="docs/shot-twins.png" alt="Identical files side by side, each marked Keep or Delete" width="49%">
+<img src="docs/shot-select.png" alt="Two files selected in the bottom strip, with Keep and Delete buttons above the card" width="49%">
+</div>
+
+### Several files at once
+
+Press **Select**, or hold <kbd>Ctrl</kbd> and click files in the bottom strip. **Select all** takes only the files that match your search and filters. The app asks before it deletes them.
 
 ### What you can preview
 
@@ -99,11 +126,13 @@ No other program is needed, and files are only read. Word and PowerPoint preview
 
 ### Settings
 
-Open **Settings** at the bottom left. Pick a theme and an accent color, choose which file types show a preview, or hide practice mode once you know the app.
+Open **Settings** at the bottom left. Pick a theme and an accent color, choose the language or which file types show a preview, or hide practice mode once you know the app.
 
 <div align="center">
 <img src="docs/shot-settings.png" alt="Settings with Light, Dark and Same as Windows themes and a row of accent colors" width="49%">
 <img src="docs/shot-light.png" alt="The light theme with a blue accent" width="49%">
+<img src="docs/shot-turkish.png" alt="The app in Turkish" width="49%">
+<img src="docs/shot-update.png" alt="The update notice in the left column with Update now and Update later" width="49%">
 </div>
 
 ### Updates
@@ -137,7 +166,7 @@ It shows a warning first, and opens only if you agree:
 
 Hidden, system, linked and online-only files are left out. If Windows cannot move a file to the Recycle Bin, the file stays where it is. A file that changed since you opened the folder is not deleted either.
 
-The app has no account and no tracking, and it opens no network port. It goes online only to look for updates on GitHub, and sends nothing about you or your files. It keeps its settings in `%LOCALAPPDATA%\Tinderust`.
+The app has no account and no tracking, and it opens no network port. It goes online only to look for updates on GitHub, and sends nothing about you or your files. It keeps its settings in `%LOCALAPPDATA%\Tinderust`, together with the names of files you kept and the total size of files you deleted. That stays on your computer.
 
 ## License
 

@@ -30,6 +30,7 @@
     <p class="total" id="freed"></p>
     <div class="track"><i id="sorted"></i></div>
     <p class="split"><span id="tally-deleted"></span><span id="tally-kept"></span></p>
+    <p id="all-time" hidden></p>
   </section>
   <div class="folder settings-row"><button id="open-settings" title="Settings (Ctrl+,)"><svg data-icon="settings"></svg><b>Settings</b></button></div>
 </aside>
@@ -60,8 +61,17 @@
 
   <section id="deck" hidden>
     <div class="heading">
-      <div class="where"><h1 id="folder-name"></h1><p id="left"></p></div>
+      <div class="where"><h1 id="folder-name"></h1><p><span id="left"></span> <button id="show-kept" class="link" hidden></button></p></div>
       <div id="kinds" role="group" aria-label="File types"></div>
+    </div>
+    <div id="finder">
+      <label class="search"><svg data-icon="search"></svg><input id="search" type="text" placeholder="Search names" aria-label="Search names" title="Search names (Ctrl+F)" spellcheck="false" autocomplete="off"><button id="clear-search" aria-label="Clear the search" hidden><svg data-icon="x"></svg></button></label>
+      <div id="smart" role="group" aria-label="Quick filters"></div>
+      <div class="more"><button id="find-twins" class="chip"><svg data-icon="copies"></svg>Find duplicates</button><button id="select" class="chip"><svg data-icon="select"></svg>Select</button></div>
+    </div>
+    <div id="picking" role="group" aria-label="Selected files" hidden>
+      <b id="picked-count" role="status"></b><button id="pick-all" class="chip">Select all</button>
+      <div class="more"><button id="pick-cancel" class="chip">Cancel</button><button id="pick-keep" class="chip good">Keep</button><button id="pick-delete" class="chip risky">Delete</button></div>
     </div>
     <div id="stage">
       <div class="tint bin"></div><div class="tint keep"></div>
@@ -75,8 +85,15 @@
 
   <section id="done" hidden>
     <div class="heading"><div class="where"><h1 id="done-title"></h1><p id="done-text"></p></div>
-      <button id="resume" class="primary">Back to the files</button></div>
+      <div class="actions"><button id="kept-again" class="plain" hidden></button><button id="resume" class="primary">Back to the files</button></div></div>
     <ul id="deleted"></ul>
+  </section>
+
+  <section id="twins" hidden>
+    <div class="heading"><div class="where"><h1>Duplicates</h1><p id="twins-text" role="status"></p></div>
+      <div class="actions"><button id="twins-back" class="plain">Back to the files</button><button id="twins-delete" class="plain risky" hidden></button></div></div>
+    <div class="track" id="twins-track"><i id="twins-bar"></i></div>
+    <div id="groups"></div>
   </section>
 </main>
 
@@ -87,6 +104,7 @@
     <div class="folder"><button data-page="appearance" autofocus aria-current="true"><svg data-icon="sun"></svg><b>Appearance</b></button></div>
     <div class="folder"><button data-page="preferences" aria-current="false"><svg data-icon="sliders"></svg><b>Preferences</b></button></div>
     <div class="folder"><button data-page="keyboard" aria-current="false"><svg data-icon="keyboard"></svg><b>Keyboard</b></button></div>
+    <div class="folder"><button data-page="language" aria-current="false"><svg data-icon="globe"></svg><b>Language</b></button></div>
     <div class="folder last"><button data-page="about" aria-current="false"><svg data-icon="info"></svg><b>About</b></button></div>
   </nav>
   <section class="page" id="page-appearance">
@@ -100,6 +118,8 @@
       <input id="show-practice" type="checkbox" role="switch" aria-describedby="practice-hint"></label>
     <label class="box option below"><span><b>Look for updates</b><small id="updates-hint">Asks GitHub for a newer version when the app opens. Nothing about you or your files is sent.</small></span>
       <input id="show-updates" type="checkbox" role="switch" aria-describedby="updates-hint"></label>
+    <label class="box option below"><span><b>Remember kept files</b><small id="remember-hint">Files you keep stay hidden the next time you open the folder. A file that changed comes up again.</small></span>
+      <input id="show-remember" type="checkbox" role="switch" aria-describedby="remember-hint"></label>
     <div class="box types" id="types">
       <label><span><b>File previews</b><small id="previews-hint">Shows what is inside a file. Types that are off show only their icon.</small></span>
         <input id="show-previews" type="checkbox" role="switch" aria-label="All file previews" aria-describedby="previews-hint"></label>
@@ -111,11 +131,18 @@
       <div><dt>Delete</dt><dd><kbd>←</kbd></dd></div>
       <div><dt>Keep</dt><dd><kbd>→</kbd></dd></div>
       <div><dt>Undo</dt><dd><kbd>Ctrl</kbd><kbd>Z</kbd></dd></div>
+      <div><dt>Search names</dt><dd><kbd>Ctrl</kbd><kbd>F</kbd></dd></div>
+      <div><dt>Select several files below</dt><dd><kbd>Ctrl</kbd><kbd>Click</kbd></dd></div>
       <div><dt>Play or pause</dt><dd><kbd>Space</kbd></dd></div>
       <div><dt>Skip 5 seconds, or scroll a document</dt><dd><kbd>↑</kbd><kbd>↓</kbd></dd></div>
       <div><dt>Sound on or off</dt><dd><kbd>M</kbd></dd></div>
       <div><dt>Open settings</dt><dd><kbd>Ctrl</kbd><kbd>,</kbd></dd></div>
     </dl>
+  </section>
+  <section class="page" id="page-language" hidden>
+    <h1 id="language-title">Language</h1><p>Changes apply right away.</p>
+    <div class="box" id="languages" role="radiogroup" aria-labelledby="language-title"></div>
+    <p class="to-come">More to come...</p>
   </section>
   <section class="page" id="page-about" hidden>
     <h1>by Mei</h1>
@@ -135,6 +162,7 @@
 
 <div id="toast" role="status"></div>
 <div id="edges"></div>
+<script src="/words.js"></script>
 <script src="/office.js"></script>
 <script src="/app.js"></script>
 </body>

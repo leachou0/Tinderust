@@ -103,6 +103,7 @@
   <nav aria-label="Settings">
     <div class="folder"><button data-page="appearance" autofocus aria-current="true"><svg data-icon="sun"></svg><b>Appearance</b></button></div>
     <div class="folder"><button data-page="preferences" aria-current="false"><svg data-icon="sliders"></svg><b>Preferences</b></button></div>
+    <div class="folder"><button data-page="topbar" aria-current="false"><svg data-icon="topbar"></svg><b>Top bar</b></button></div>
     <div class="folder"><button data-page="keyboard" aria-current="false"><svg data-icon="keyboard"></svg><b>Keyboard</b></button></div>
     <div class="folder"><button data-page="language" aria-current="false"><svg data-icon="globe"></svg><b>Language</b></button></div>
     <div class="folder last"><button data-page="about" aria-current="false"><svg data-icon="info"></svg><b>About</b></button></div>
@@ -124,6 +125,12 @@
       <label><span><b>File previews</b><small id="previews-hint">Shows what is inside a file. Types that are off show only their icon.</small></span>
         <input id="show-previews" type="checkbox" role="switch" aria-label="All file previews" aria-describedby="previews-hint"></label>
     </div>
+  </section>
+  <section class="page" id="page-topbar" hidden>
+    <h1>Top bar</h1><p>Choose what is shown above your files. This hides only buttons, never files.</p>
+    <fieldset><legend>File types</legend><div class="box types list" id="bar-types"></div></fieldset>
+    <fieldset><legend>Search and filters</legend><div class="box types list" id="bar-filters"></div></fieldset>
+    <fieldset><legend>Tools</legend><div class="box types list" id="bar-tools"></div></fieldset>
   </section>
   <section class="page" id="page-keyboard" hidden>
     <h1>Keyboard</h1><p>These work while a file is on screen.</p>

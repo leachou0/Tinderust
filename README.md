@@ -128,6 +128,8 @@ No other program is needed, and files are only read. Word and PowerPoint preview
 
 Open **Settings** at the bottom left. Pick a theme and an accent color, choose the language or which file types show a preview, or hide practice mode once you know the app.
 
+Under **Settings > Top bar** you can turn off each button above your files on its own: the file types, search, the quick filters, **Find duplicates** and **Select**. This hides only buttons, never files.
+
 <div align="center">
 <img src="docs/shot-settings.png" alt="Settings with Light, Dark and Same as Windows themes and a row of accent colors" width="49%">
 <img src="docs/shot-light.png" alt="The light theme with a blue accent" width="49%">

@@ -23,6 +23,7 @@ const ICONS = {
   settings: '<path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.8l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.8v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/>',
   sliders: '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>',
+  topbar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v1.5m0 15V21m9-9h-1.5m-15 0H3m15.4-6.4-1.1 1.1M6.7 17.3l-1.1 1.1m12.8 0-1.1-1.1M6.7 6.7 5.6 5.6"/>',
   keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01m3.65 0h.01m3.65 0h.01m3.65 0h.01M8 14h8"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8.2v.1"/>',
@@ -91,12 +92,20 @@ let demoPath = null;
 let added = JSON.parse(localStorage.getItem('added') || '[]');
 let locked = false;       // true while an undo is running
 const silent = { video: true, audio: false }; // videos start silent until the user turns sound on
-const prefs = { practice: true, hide: '', volume: 1, strip: 115, updates: true, remember: true }; // hide: preview types that are off, such as 'pdf,word'; volume 0 to 1, strip height in pixels
+const prefs = { practice: true, hide: '', volume: 1, strip: 115, updates: true, remember: true, bar: '' }; // hide: preview types that are off, such as 'pdf,word'; bar: buttons that are off, such as 'video,twins'; volume 0 to 1, strip height in pixels
 try {
   const saved = JSON.parse(localStorage.getItem('prefs')) ?? {};
   for (const name in prefs) if (typeof saved[name] === typeof prefs[name]) prefs[name] = saved[name];
   prefs.volume = Math.min(1, Math.max(0.01, prefs.volume));
 } catch {}
+/** Everything in the top bar that Settings can turn off: name, and a hint where one helps. */
+const BAR = {
+  'bar-types': { all: ['All', 'When this is off, click a type again to see all files.'], ...Object.fromEntries(Object.entries(KINDS).slice(1).map(([kind, label]) => [kind, [label]])) },
+  'bar-filters': { search: ['Search names', 'When this is off, Ctrl+F is off too.'], ...Object.fromEntries(Object.entries(SMART).map(([name, [label, hint]]) => [name, [label, hint]])) },
+  'bar-tools': { twins: ['Find duplicates'], select: ['Select', 'Ctrl+click on the files below always works.'] },
+};
+const barOff = new Set(prefs.bar.split(',').filter((name) => Object.values(BAR).some((part) => Object.hasOwn(part, name))));
+const inBar = (name) => !barOff.has(name);
 const savePrefs = () => localStorage.setItem('prefs', JSON.stringify(prefs));
 let player = null;        // { media, toggle(), seekBy(), mute() } for the current card
 let toastTimer;
@@ -655,18 +664,20 @@ function drawBars(line) {
   // The numbers follow the search and the smart filters, so each one is what a click would show.
   const pool = session.queue.filter((f) => found(f)), left = Object.groupBy(pool, group);
   const present = new Set(session.files.map(group));
-  $('kinds').replaceChildren(...Object.entries(KINDS).filter(([k]) => k === 'all' || present.has(k)).map(([k, label]) => {
+  $('kinds').replaceChildren(...Object.entries(KINDS).filter(([k]) => inBar(k) && (k === 'all' || present.has(k))).map(([k, label]) => {
     const n = k === 'all' ? pool.length : left[k]?.length ?? 0;
-    const button = el('button', { disabled: !n && session.filter !== k, onclick: () => { if (locked) return; session.filter = k; picked.clear(); render(); } }, t(label), el('i', { textContent: many(n) }));
+    const button = el('button', { disabled: !n && session.filter !== k, onclick: () => { if (locked) return; session.filter = session.filter === k && !inBar('all') ? 'all' : k; picked.clear(); render(); } }, t(label), el('i', { textContent: many(n) }));
     button.setAttribute('aria-pressed', String(session.filter === k));
     return button;
   }));
-  $('smart').replaceChildren(...Object.entries(SMART).map(([name, [label, hint, test]]) => {
+  $('kinds').hidden = !$('kinds').children.length;
+  $('smart').replaceChildren(...Object.entries(SMART).filter(([name]) => inBar(name)).map(([name, [label, hint, test]]) => {
     const on = session.smart.has(name), n = session.queue.filter((f) => matches(f) && test(f)).length;
     const button = el('button', { className: 'chip', title: t(hint), disabled: !on && !n, onclick: () => { if (locked) return; session.smart[on ? 'delete' : 'add'](name); render(); } }, t(label), el('i', { textContent: many(n) }));
     button.setAttribute('aria-pressed', String(on));
     return button;
   }));
+  $('smart').hidden = !$('smart').children.length;
   $('clear-search').hidden = !session.query;
   $('find-twins').disabled = session.files.length < 2;
   $('delete').disabled = $('keep').disabled = $('reveal').disabled = picking || !line.length;
@@ -1111,6 +1122,33 @@ function showSwitches() {
 }
 $('show-previews').onchange = (e) => setPreviews(Object.keys(PREVIEWS), e.target.checked);
 showSwitches();
+/** Shows only the parts of the top bar that are on. */
+function showBar() {
+  $('search').parentElement.hidden = !inBar('search');
+  $('find-twins').hidden = !inBar('twins');
+  $('select').hidden = !inBar('select');
+  $('finder').classList.toggle('bare', !['search', 'twins', 'select', ...Object.keys(SMART)].some(inBar));
+}
+for (const [id, part] of Object.entries(BAR)) $(id).append(...Object.entries(part).map(([name, [label, hint]]) => {
+  const input = el('input', { type: 'checkbox', checked: inBar(name), onchange: () => {
+    barOff[input.checked ? 'delete' : 'add'](name);
+    prefs.bar = [...barOff].join();
+    savePrefs();
+    showBar();
+    // A filter without its button could not be turned off again, so it ends here.
+    for (const state of opened.values()) {
+      if (!inBar(state.filter)) state.filter = 'all';
+      for (const filter of state.smart) if (!inBar(filter)) state.smart.delete(filter);
+      if (!inBar('search')) { state.query = ''; state.words = []; }
+    }
+    if (session) $('search').value = session.query;
+    if (!$('deck').hidden) render();
+  } });
+  input.setAttribute('role', 'switch');
+  input.dataset.bar = name;
+  return el('label', {}, el('span', {}, el('b', { textContent: label }), ...(hint ? [el('small', { textContent: hint })] : [])), input);
+}));
+showBar();
 $('show-remember').checked = prefs.remember;
 $('show-remember').onchange = (e) => {
   prefs.remember = e.target.checked;
@@ -1282,7 +1320,7 @@ addEventListener('keydown', (e) => {
   if (settings.open || $('warning').open) return; // nothing behind an open window reacts to keys
   if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettings(); return; }
   if (document.querySelector(':popover-open')) return;
-  if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); if (!$('deck').hidden && !picking) $('search').select(); return; }
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); if (!$('deck').hidden && !picking && inBar('search')) $('search').select(); return; }
   if (e.target.matches?.('input[type=text]')) return; // while typing, every key belongs to the text
   if (e.key === 'Escape') { if (picking) stopPicking(); else if (!$('twins').hidden) render(); return; }
   if (e.altKey || e.metaKey || e.shiftKey) return;

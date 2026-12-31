@@ -1,15 +1,16 @@
 //! Everything that talks to Windows: Recycle Bin, folder picker, thumbnails, PDF pages.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
-use windows::Win32::Foundation::{CloseHandle, E_ABORT, ERROR_CANCELLED, HWND, SIZE};
+use windows::Win32::Foundation::{CloseHandle, FreeLibrary, E_ABORT, ERROR_CANCELLED, HWND, SIZE};
 use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, FindWindowW, GetWindowThreadProcessId, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SW_SHOWNORMAL};
 use windows::core::{GUID, HRESULT, HSTRING, PCWSTR, PWSTR, Ref, Result as WinResult, implement, w};
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -233,15 +234,36 @@ fn select_args(app: &Path, file: &Path) -> Option<Vec<std::ffi::OsString>> {
     }
 }
 
-/// PNG from Windows' own thumbnailer. Covers videos, HEIC, RAW, Office files and more when a
-/// thumbnailer is installed. The bool is true when only the file type icon was available.
-pub fn thumbnail(path: &Path, px: i32) -> WinResult<(Vec<u8>, bool)> {
+/// The yellow folder icon that Tinderust's own program files carry next to their normal one. None for all other files.
+fn yellow_icon(path: &Path, px: i32) -> Option<HICON> {
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) { return None; }
+    // The number is set in build.rs. It is an unusual one, so other programs do not have it.
     unsafe {
+        // Opened as data only, so nothing in the file runs.
+        let file = LoadLibraryExW(&HSTRING::from(path), None, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE).ok()?;
+        let icon = LoadImageW(Some(file.into()), PCWSTR(29173 as _), IMAGE_ICON, px, px, LR_DEFAULTCOLOR).ok();
+        let _ = FreeLibrary(file);
+        icon.map(|i| HICON(i.0))
+    }
+}
+
+/// PNG from Windows' own thumbnailer. Covers videos, HEIC, RAW, Office files and more when a
+/// thumbnailer is installed. The bool is true when it is only the file type icon, because nothing
+/// else was available or `icon_only` asked for it.
+pub fn thumbnail(path: &Path, px: i32, icon_only: bool) -> WinResult<(Vec<u8>, bool)> {
+    unsafe {
+        if let Some(icon) = yellow_icon(path, px.min(256)) {
+            let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let png = wic.CreateBitmapFromHICON(icon).and_then(|b| encode_png(&wic, &b.into()));
+            let _ = DestroyIcon(icon);
+            return Ok((png?, true));
+        }
         let factory: IShellItemImageFactory = shell_item(path)?;
         let size = SIZE { cx: px, cy: px };
-        let (bitmap, icon) = match factory.GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK) {
-            Ok(b) => (b, false),
-            Err(_) => {
+        let content = if icon_only { None } else { factory.GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).ok() };
+        let (bitmap, icon) = match content {
+            Some(b) => (b, false),
+            None => {
                 // Windows can refuse an icon for a moment when the file is new, so ask again.
                 let icon = || factory.GetImage(SIZE { cx: px.min(256), cy: px.min(256) }, SIIGBF_ICONONLY);
                 let mut found = icon();
@@ -255,38 +277,51 @@ pub fn thumbnail(path: &Path, px: i32) -> WinResult<(Vec<u8>, bool)> {
         };
         let encode = || -> WinResult<Vec<u8>> {
             let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-            let source = wic.CreateBitmapFromHBITMAP(bitmap, HPALETTE::default(), WICBitmapUsePremultipliedAlpha)?;
-            let stream = CreateStreamOnHGlobal(Default::default(), true)?;
-            let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
-            encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
-            let mut frame = None;
-            encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
-            let frame = frame.unwrap();
-            frame.Initialize(None)?;
-            frame.WriteSource(&source, std::ptr::null())?;
-            frame.Commit()?;
-            encoder.Commit()?;
-            let mut end = 0;
-            stream.Seek(0, STREAM_SEEK_CUR, Some(&mut end))?;
-            stream.Seek(0, STREAM_SEEK_SET, None)?;
-            let mut png = vec![0u8; end as usize];
-            stream.Read(png.as_mut_ptr() as _, png.len() as u32, None).ok()?;
-            Ok(png)
+            encode_png(&wic, &wic.CreateBitmapFromHBITMAP(bitmap, HPALETTE::default(), WICBitmapUsePremultipliedAlpha)?.into())
         };
         let png = encode();
         let _ = DeleteObject(bitmap.into());
         Ok((png?, icon))
     }
 }
+fn encode_png(wic: &IWICImagingFactory, source: &IWICBitmapSource) -> WinResult<Vec<u8>> {
+    unsafe {
+        let stream = CreateStreamOnHGlobal(Default::default(), true)?;
+        let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+        let mut frame = None;
+        encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+        let frame = frame.unwrap();
+        frame.Initialize(None)?;
+        frame.WriteSource(source, std::ptr::null())?;
+        frame.Commit()?;
+        encoder.Commit()?;
+        let mut end = 0;
+        stream.Seek(0, STREAM_SEEK_CUR, Some(&mut end))?;
+        stream.Seek(0, STREAM_SEEK_SET, None)?;
+        let mut png = vec![0u8; end as usize];
+        stream.Read(png.as_mut_ptr() as _, png.len() as u32, None).ok()?;
+        Ok(png)
+    }
+}
 
-/// First page of a PDF as PNG, drawn by Windows. Runs on its own thread because it blocks.
-pub fn pdf_page(path: PathBuf) -> WinResult<Vec<u8>> {
-    use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
-    use windows::Storage::{StorageFile, Streams::{DataReader, InMemoryRandomAccessStream}};
+/// Opens a PDF with Windows' own reader. Runs on its own thread because it blocks.
+fn with_pdf<T: Send + 'static>(path: PathBuf, f: impl FnOnce(windows::Data::Pdf::PdfDocument) -> WinResult<T> + Send + 'static) -> WinResult<T> {
     std::thread::spawn(move || {
         unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
-        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_path()))?.join()?;
-        let page = PdfDocument::LoadFromFileAsync(&file)?.join()?.GetPage(0)?;
+        let file = windows::Storage::StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_path()))?.join()?;
+        f(windows::Data::Pdf::PdfDocument::LoadFromFileAsync(&file)?.join()?)
+    })
+    .join()
+    .unwrap_or_else(|_| Err(E_ABORT.into()))
+}
+pub fn pdf_count(path: PathBuf) -> WinResult<u32> { with_pdf(path, |pdf| pdf.PageCount()) }
+/// One page as PNG. The first page is number 0.
+pub fn pdf_page(path: PathBuf, number: u32) -> WinResult<Vec<u8>> {
+    use windows::Data::Pdf::PdfPageRenderOptions;
+    use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
+    with_pdf(path, move |pdf| {
+        let page = pdf.GetPage(number)?;
         let options = PdfPageRenderOptions::new()?;
         options.SetDestinationHeight(1400)?;
         let stream = InMemoryRandomAccessStream::new()?;
@@ -298,8 +333,75 @@ pub fn pdf_page(path: PathBuf) -> WinResult<Vec<u8>> {
         reader.ReadBytes(&mut png)?;
         Ok(png)
     })
-    .join()
-    .unwrap_or_else(|_| Err(E_ABORT.into()))
+}
+
+/// What a helper program prints, up to 256 KB. A damaged file can crash or hang the helper, never this app.
+fn output_of(command: &mut std::process::Command) -> Option<Vec<u8>> {
+    use std::{io::Read, os::windows::process::CommandExt, process::Stdio};
+    const NO_CONSOLE: u32 = 0x0800_0000;
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(NO_CONSOLE).spawn().ok()?;
+    let out = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = out.take(256 << 10).read_to_end(&mut text);
+        let _ = tx.send(text);
+    });
+    let text = rx.recv_timeout(std::time::Duration::from_secs(8)).ok();
+    let _ = child.kill();
+    let _ = child.wait();
+    text.filter(|t| !t.is_empty())
+}
+/// Lists an archive with the tar program that comes with Windows. It gets an open file instead of a path,
+/// because the file can then still be deleted while it is being read.
+pub fn archive_list(path: &Path) -> Option<Vec<u8>> {
+    let tar = known_folder(&FOLDERID_System)?.join("tar.exe");
+    output_of(std::process::Command::new(tar).args(["-tvf", "-"]).stdin(std::fs::File::open(path).ok()?))
+}
+pub const READ_TEXT: &str = "--read-text";
+/// Text of an old Office file, read by the filters Windows Search uses. This app starts itself again
+/// as the helper, on a copy, so the file itself is never held open.
+pub fn office_text(path: &Path) -> Option<Vec<u8>> {
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if std::fs::metadata(path).ok()?.len() > 60 << 20 { return None; }
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let copy = std::env::temp_dir().join(format!("tinderust-{}-{n}.{}", std::process::id(), path.extension()?.to_str()?));
+    let text = std::fs::copy(path, &copy).ok().and_then(|_| output_of(std::process::Command::new(std::env::current_exe().ok()?).arg(READ_TEXT).arg(&copy)));
+    let _ = std::fs::remove_file(&copy);
+    text
+}
+/// The helper's side of office_text.
+pub fn filter_text(path: &Path) -> WinResult<String> {
+    use windows::Win32::Storage::IndexServer::*;
+    use windows::core::Interface;
+    const LAST_TEXT: i32 = 0x41709;
+    let mut text = String::new();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut raw = std::ptr::null_mut();
+        LoadIFilter(&HSTRING::from(path), None, &mut raw)?;
+        let filter = IFilter::from_raw(raw);
+        let mut flags = 0;
+        let wanted = IFILTER_INIT_CANON_PARAGRAPHS.0 | IFILTER_INIT_HARD_LINE_BREAKS.0 | IFILTER_INIT_CANON_SPACES.0 | IFILTER_INIT_APPLY_INDEX_ATTRIBUTES.0;
+        HRESULT(filter.Init(wanted as u32, &[], &mut flags)).ok()?;
+        let mut chunk = STAT_CHUNK::default();
+        while text.len() < 256 << 10 && filter.GetChunk(&mut chunk) >= 0 {
+            if chunk.flags != CHUNK_TEXT { continue; }
+            if chunk.breakType != CHUNK_NO_BREAK && !text.is_empty() { text.push(if chunk.breakType == CHUNK_EOW { ' ' } else { '\n' }); }
+            loop {
+                let (mut part, mut len) = ([0u16; 4096], 4095);
+                let code = filter.GetText(&mut len, PWSTR(part.as_mut_ptr()));
+                if code < 0 { break; }
+                text.push_str(&String::from_utf16_lossy(&part[..(len as usize).min(4096)]));
+                if code == LAST_TEXT || len == 0 { break; }
+            }
+        }
+    }
+    Ok(text.replace("\r\n", "\n").replace('\r', "\n").replace('\0', ""))
+}
+/// Opens the author's page in the user's browser. The address is fixed, so the page cannot open anything else.
+pub fn open_author() {
+    unsafe { ShellExecuteW(None, w!("open"), w!("https://guns.lol/leachou0"), None, None, SW_SHOWNORMAL); }
 }
 
 #[cfg(test)]
@@ -378,16 +480,34 @@ mod tests {
         fs::remove_dir_all(d).unwrap();
     }
     #[test]
+    fn old_office_text_is_read_and_a_listing_does_not_hold_the_file() {
+        let d = folder("text");
+        let p = d.join("a.rtf");
+        fs::write(&p, r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\f0 Dear {\b reader}\par second line}").unwrap();
+        let q = p.clone();
+        let text = on_com(move || filter_text(&q)).unwrap();
+        assert!(text.contains("Dear reader") && text.contains("second line") && !text.contains("fonttbl"), "{text}");
+        let tar = d.join("a.tar");
+        assert!(std::process::Command::new("tar").current_dir(&d).args(["-cf", "a.tar", "a.rtf"]).status().unwrap().success());
+        assert!(String::from_utf8(archive_list(&tar).unwrap()).unwrap().contains("a.rtf"));
+        assert!(archive_list(&p).is_none());
+        fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
     fn pictures_pdfs_and_unknown_files_get_a_png() {
         let d = folder("thumb");
         crate::demo::fill(&d);
         for (name, icon) in [("beach at noon.jpg", Some(false)), ("printer-driver-setup.zip", Some(true)), ("lake ride.mp4", None)] {
             let p = d.join(name);
-            let (png, was_icon) = on_com(move || thumbnail(&p, 256)).unwrap();
+            let (png, was_icon) = on_com(move || thumbnail(&p, 256, false)).unwrap();
             assert!(png.starts_with(b"\x89PNG"), "{name}");
             if let Some(icon) = icon { assert_eq!(was_icon, icon, "{name}"); }
+            let p = d.join(name);
+            assert!(on_com(move || thumbnail(&p, 256, true)).unwrap().1, "{name}");
         }
-        assert!(pdf_page(d.join("invoice 0042.pdf")).unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(pdf_count(d.join("invoice 0042.pdf")).unwrap(), 1);
+        assert!(pdf_page(d.join("invoice 0042.pdf"), 1).is_err());
+        assert!(pdf_page(d.join("invoice 0042.pdf"), 0).unwrap().starts_with(b"\x89PNG"));
         fs::remove_dir_all(d).unwrap();
     }
 }

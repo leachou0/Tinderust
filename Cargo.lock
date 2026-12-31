@@ -1944,7 +1944,7 @@ dependencies = [
 
 [[package]]
 name = "tinderust"
-version = "0.8.0"
+version = "0.9.5"
 dependencies = [
  "serde_json",
  "tao",

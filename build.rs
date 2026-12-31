@@ -3,6 +3,7 @@ fn main() {
     println!("cargo:rerun-if-changed=ui");
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/icon.ico")
+        .set_icon_with_id("assets/folder.ico", "29173") // what Tinderust itself shows for its own program files. Windows uses the lowest number.
         .set("ProductName", "Tinderust")
         .set("FileDescription", "Tinderust")
         .set_manifest(

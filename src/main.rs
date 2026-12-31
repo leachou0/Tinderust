@@ -8,7 +8,7 @@ use app::{App, Body};
 use std::borrow::Cow;
 use std::sync::Arc;
 use tao::{
-    dpi::LogicalSize,
+    dpi::{LogicalSize, PhysicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
@@ -85,7 +85,9 @@ fn run() -> Result<(), String> {
     let events = EventLoopBuilder::<String>::with_user_event().build();
     let commands = events.create_proxy();
     let window = WindowBuilder::new().with_title("Tinderust").with_inner_size(LogicalSize::new(1280.0, 840.0))
-        .with_min_inner_size(LogicalSize::new(720.0, 560.0)).with_window_icon(Icon::from_resource(1, None).ok())
+        .with_min_inner_size(LogicalSize::new(720.0, 560.0))
+        .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(16, 16))).ok())
+        .with_taskbar_icon(Icon::from_resource(1, Some(PhysicalSize::new(256, 256))).ok())
         .with_decorations(false).with_undecorated_shadow(true)
         .build(&events).map_err(|e| e.to_string())?;
     round_corners(&window);
@@ -110,16 +112,18 @@ fn run() -> Result<(), String> {
                 let pool = match name.as_str() { "delete" | "undo" => &deletes, "pick" => &dialogs, _ => &thumbs };
                 return pool.run(move || responder.respond(finish(app.call(&name, &body))));
             }
-            let (sid, id) = (query(&req, "sid"), query(&req, "id"));
+            let (sid, id, number) = (query(&req, "sid"), query(&req, "id"), query(&req, "n") as u32);
             match path.as_str() {
                 "/" => responder.respond(reply(200, "text/html; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/index.html").as_slice())),
                 "/app.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/app.js").as_slice())),
+                "/office.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/office.js").as_slice())),
                 "/theme.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/theme.js").as_slice())),
                 "/style.css" => responder.respond(reply(200, "text/css; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/style.css").as_slice())),
                 "/inter.woff2" => responder.respond(reply(200, "font/woff2", FILE_RULES, None, include_bytes!("../assets/inter.woff2").as_slice())),
                 "/inter-ext.woff2" => responder.respond(reply(200, "font/woff2", FILE_RULES, None, include_bytes!("../assets/inter-ext.woff2").as_slice())),
-                "/thumb" => { let px = query(&req, "px") as i32; thumbs.run(move || responder.respond(finish(app.thumb(sid, id, px)))) }
-                "/page" => drop(std::thread::spawn(move || responder.respond(finish(app.page(sid, id))))),
+                "/thumb" => { let (px, icon) = (query(&req, "px") as i32, query(&req, "icon") == 1); thumbs.run(move || responder.respond(finish(app.thumb(sid, id, px, icon)))) }
+                "/peek" => drop(std::thread::spawn(move || responder.respond(finish(app.peek(sid, id))))),
+                "/page" => drop(std::thread::spawn(move || responder.respond(finish(app.page(sid, id, number))))),
                 "/raw" => {
                     let range = req.headers().get("range").and_then(|r| r.to_str().ok()).map(str::to_string);
                     drop(std::thread::spawn(move || responder.respond(finish(app.raw(sid, id, range.as_deref())))))
@@ -154,12 +158,19 @@ fn run() -> Result<(), String> {
                 let _ = _webview.set_background_color((shade.0, shade.1, shade.2, 255));
                 let _ = std::fs::write(&shade_file, &command[6..]);
             }
+            Event::UserEvent(command) if command == "author" => shell::open_author(),
             Event::UserEvent(command) => window_command(&window, &command),
             _ => {}
         }
     })
 }
 fn main() {
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.len() == 3 && args[1] == shell::READ_TEXT {
+        use std::io::Write;
+        if let Ok(text) = shell::filter_text(args[2].as_ref()) { let _ = std::io::stdout().write_all(text.as_bytes()); }
+        return;
+    }
     if let Err(e) = run() {
         unsafe { MessageBoxW(None, &HSTRING::from(e), w!("Tinderust"), MB_ICONERROR); }
     }

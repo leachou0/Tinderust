@@ -20,7 +20,7 @@
 ## Features
 
 - **Swipe, click or use the arrow keys.** Drag slowly or flick. Flick back to cancel.
-- **See the file before you decide.** Photos, videos, sounds, PDFs and text files open right on the card. Videos and sounds have a volume slider.
+- **See the file before you decide.** Photos, videos, sounds, PDFs, Word, PowerPoint and Excel files open right on the card, and long ones scroll. See [What you can preview](#what-you-can-preview).
 - **Nothing is gone for good.** Deleted files go to the Recycle Bin, and Ctrl+Z puts them back.
 - **Important folders are blocked.** Windows and installed apps cannot be opened. AppData, code projects and similar folders show a warning first. See [Safety](#safety).
 - **Your folders on the left.** Downloads, Pictures, Videos, Music, Desktop and Documents, plus any you add.
@@ -28,7 +28,7 @@
 - **Sort and filter.** Newest, oldest or biggest first. Show only photos, videos, sounds or documents.
 - **Themes.** Light, dark or the same as Windows, with six accent colors or your own.
 - **Practice mode.** Try the app on Demo files first. Turn it off in Settings when you no longer need it.
-- **One small .exe.** About 1.6 MB, written in Rust. Nothing to install.
+- **One small .exe.** About 1.7 MB, written in Rust. Nothing to install.
 
 <div align="center">
 <img src="docs/shot-delete.png" alt="A card dragged to the left with a red Delete label" width="49%">
@@ -59,7 +59,7 @@ To try it without risk, choose **Demo files** first. They are throwaway files ma
 | <kbd>→</kbd> | Keep |
 | <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Undo |
 | <kbd>Space</kbd> | Play or pause |
-| <kbd>↑</kbd> / <kbd>↓</kbd> | Skip 5 seconds forward or back |
+| <kbd>↑</kbd> / <kbd>↓</kbd> | Skip 5 seconds forward or back, or scroll a document |
 | <kbd>M</kbd> | Sound on or off |
 | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Settings |
 
@@ -70,9 +70,31 @@ Holding an arrow key acts on one file only. Files inside subfolders are not show
 <img src="docs/shot-review.png" alt="The list of deleted files, each with a Put back button" width="49%">
 </div>
 
+### What you can preview
+
+| Type | What you see |
+| --- | --- |
+| Photos, videos, sounds | The photo, or a player with a volume slider |
+| PDF | Every page, up to 300 |
+| Word, OpenDocument text | Text, styles, lists, tables and pictures (`.docx`, `.odt`) |
+| PowerPoint | Slides with text, shapes and pictures (`.pptx`) |
+| Excel, OpenDocument sheets, CSV | The first 300 rows of each sheet |
+| Old Office files, RTF | The text only (`.doc`, `.xls`, `.ppt`, `.rtf`) |
+| Text and code | The first 256 KB, even if the file type is unknown |
+| E-books | Cover, title and first chapters (`.epub`) |
+| Archives | The list of files inside (`.zip`, `.rar`, `.7z`, `.tar` and more) |
+| Fonts | A sample in that font |
+
+<div align="center">
+<img src="docs/shot-word.png" alt="A Word document open on the card" width="49%">
+<img src="docs/shot-slides.png" alt="A PowerPoint slide open on the card" width="49%">
+</div>
+
+No other program is needed, and files are only read. Word and PowerPoint previews show the content but may not match the original layout exactly. Charts are left out. Files locked with a password show only their icon.
+
 ### Settings
 
-Open **Settings** at the bottom left. Pick a theme and an accent color, or hide practice mode once you know the app.
+Open **Settings** at the bottom left. Pick a theme and an accent color, choose which file types show a preview, or hide practice mode once you know the app.
 
 <div align="center">
 <img src="docs/shot-settings.png" alt="Settings with Light, Dark and Same as Windows themes and a row of accent colors" width="49%">

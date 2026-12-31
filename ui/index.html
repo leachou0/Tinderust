@@ -81,6 +81,7 @@
     <div class="folder"><button data-page="appearance" autofocus aria-current="true"><svg data-icon="sun"></svg><b>Appearance</b></button></div>
     <div class="folder"><button data-page="preferences" aria-current="false"><svg data-icon="sliders"></svg><b>Preferences</b></button></div>
     <div class="folder"><button data-page="keyboard" aria-current="false"><svg data-icon="keyboard"></svg><b>Keyboard</b></button></div>
+    <div class="folder last"><button data-page="about" aria-current="false"><svg data-icon="info"></svg><b>About</b></button></div>
   </nav>
   <section class="page" id="page-appearance">
     <h1>Appearance</h1><p>Changes apply right away.</p>
@@ -91,6 +92,10 @@
     <h1>Preferences</h1><p>Changes apply right away.</p>
     <label class="box option"><span><b>Practice mode</b><small id="practice-hint">Shows Demo files in the left column, for trying the app without touching your own files.</small></span>
       <input id="show-practice" type="checkbox" role="switch" aria-describedby="practice-hint"></label>
+    <div class="box types" id="types">
+      <label><span><b>File previews</b><small id="previews-hint">Shows what is inside a file. Types that are off show only their icon.</small></span>
+        <input id="show-previews" type="checkbox" role="switch" aria-label="All file previews" aria-describedby="previews-hint"></label>
+    </div>
   </section>
   <section class="page" id="page-keyboard" hidden>
     <h1>Keyboard</h1><p>These work while a file is on screen.</p>
@@ -99,10 +104,15 @@
       <div><dt>Keep</dt><dd><kbd>→</kbd></dd></div>
       <div><dt>Undo</dt><dd><kbd>Ctrl</kbd><kbd>Z</kbd></dd></div>
       <div><dt>Play or pause</dt><dd><kbd>Space</kbd></dd></div>
-      <div><dt>Skip 5 seconds</dt><dd><kbd>↑</kbd><kbd>↓</kbd></dd></div>
+      <div><dt>Skip 5 seconds, or scroll a document</dt><dd><kbd>↑</kbd><kbd>↓</kbd></dd></div>
       <div><dt>Sound on or off</dt><dd><kbd>M</kbd></dd></div>
       <div><dt>Open settings</dt><dd><kbd>Ctrl</kbd><kbd>,</kbd></dd></div>
     </dl>
+  </section>
+  <section class="page" id="page-about" hidden>
+    <h1>by leachou0</h1>
+    <a id="author" href="https://guns.lol/leachou0" title="Opens in your browser">https://guns.lol/leachou0</a>
+    <p id="version"></p>
   </section>
 </dialog>
 
@@ -116,6 +126,7 @@
 
 <div id="toast" role="status"></div>
 <div id="edges"></div>
+<script src="/office.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

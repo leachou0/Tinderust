@@ -24,6 +24,7 @@ const ICONS = {
   sliders: '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v1.5m0 15V21m9-9h-1.5m-15 0H3m15.4-6.4-1.1 1.1M6.7 17.3l-1.1 1.1m12.8 0-1.1-1.1M6.7 6.7 5.6 5.6"/>',
   keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01m3.65 0h.01m3.65 0h.01m3.65 0h.01M8 14h8"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8.2v.1"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>', pause: '<path d="M8.5 6v12m7-12v12" stroke-width="3"/>',
   sound: '<path d="M11 5 6.5 9H3v6h3.5l4.5 4zM15.5 9a4 4 0 0 1 0 6m2.7-8.7a8 8 0 0 1 0 11.4"/>', muted: '<path d="M11 5 6.5 9H3v6h3.5l4.5 4zM16 9.5l5 5m0-5-5 5"/>',
 };
@@ -52,7 +53,8 @@ const clock = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.
 const count = (n) => `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'}`;
 
 const KINDS = { all: 'All', image: 'Photos', video: 'Videos', audio: 'Sounds', document: 'Documents', other: 'Other' };
-const group = (file) => (file.kind === 'pdf' || file.kind === 'text' ? 'document' : file.kind);
+const PAPERS = new Set(['pdf', 'text', 'word', 'slides', 'sheet', 'odf', 'book', 'old office']);
+const group = (file) => (PAPERS.has(file.kind) ? 'document' : KINDS[file.kind] ? file.kind : 'other');
 // Equal files fall back to their id, so the order is always the same.
 const SORTS = { size: (a, b) => b.size - a.size || a.id - b.id, old: (a, b) => a.mtime - b.mtime || a.id - b.id, new: (a, b) => b.mtime - a.mtime || a.id - b.id };
 
@@ -66,7 +68,7 @@ let demoPath = null;
 let added = JSON.parse(localStorage.getItem('added') || '[]');
 let locked = false;       // true while an undo is running
 const silent = { video: true, audio: false }; // videos start silent until the user turns sound on
-const prefs = { practice: true, volume: 1, strip: 115 }; // volume 0 to 1, strip height in pixels
+const prefs = { practice: true, hide: '', volume: 1, strip: 115 }; // hide: preview types that are off, such as 'pdf,word'; volume 0 to 1, strip height in pixels
 try {
   const saved = JSON.parse(localStorage.getItem('prefs')) ?? {};
   for (const name in prefs) if (typeof saved[name] === typeof prefs[name]) prefs[name] = saved[name];
@@ -273,22 +275,68 @@ async function decodeText(response) {
   catch { return new TextDecoder('windows-1254').decode(bytes); }
 }
 /** Shows Windows' own thumbnail, or the file type icon when there is none. */
+/** Every type with its own preview switch in Settings: name and examples. */
+const PREVIEWS = {
+  image: ['Photos', 'jpg, png, gif, webp'], video: ['Videos', 'mp4, webm, mov'], audio: ['Sounds', 'mp3, wav, flac'],
+  pdf: ['PDF', 'pdf'], word: ['Word', 'docx, doc, rtf, odt'], slides: ['PowerPoint', 'pptx, ppt, odp'], sheet: ['Excel and tables', 'xlsx, xls, ods, csv'],
+  text: ['Text and code', 'txt, json, html, and other files with plain text'], book: ['E-books', 'epub'], zip: ['Archives', 'zip, rar, 7z, tar'], font: ['Fonts', 'ttf, otf, woff'],
+};
+const BY_ENDING = { __proto__: null, csv: 'sheet', tsv: 'sheet', ods: 'sheet', xls: 'sheet', xlt: 'sheet', odp: 'slides', ppt: 'slides', pps: 'slides', odt: 'word', doc: 'word', dot: 'word', rtf: 'word', archive: 'zip' };
+const previewType = (file) => BY_ENDING[file.name.split('.').pop().toLowerCase()] ?? BY_ENDING[file.kind] ?? (PREVIEWS[file.kind] ? file.kind : 'text');
+const typesOff = new Set(prefs.hide.split(',').filter((type) => PREVIEWS[type]));
+const hidden = (file) => typesOff.has(previewType(file));
 async function shellPicture(view, file, px, note) {
-  const response = await fetch(url('thumb', file, { px })).catch(() => null);
+  const response = await fetch(url('thumb', file, { px, icon: Number(hidden(file)) })).catch(() => null);
   if (!response?.ok) { view.append(el('p', { className: 'hint', textContent: 'No preview for this file.' })); return; }
   const src = URL.createObjectURL(await response.blob());
   const icon = response.status === 203;
   view.prepend(el('img', { src, alt: '', draggable: false, className: icon ? 'icon' : '', onload: () => URL.revokeObjectURL(src) }));
   if (icon || note) view.append(el('p', { className: 'hint', textContent: note || 'No preview for this type.' }));
 }
+/** The scrolling area of a preview that is longer than the card. */
+function reader(view) {
+  const area = el('div', { className: 'reader' });
+  view.append(area);
+  return area;
+}
+const showPaper = (view, text) => reader(view).append(el('article', { className: 'doc-paper' }, ...text.trim().split('\n').map((line) => el('p', { textContent: line || ' ' }))));
+const showText = (view, text) => reader(view).append(el('pre', { textContent: text || 'This file is empty.' }));
+/** Adds the other pages of a PDF. Each is drawn when it is about to scroll into view. */
+async function showPages(pages, file, page) {
+  const { count } = await call('pages', { sid: new URL(pages.firstChild.src).searchParams.get('sid') * 1, id: file.id }).catch(() => ({ count: 1 }));
+  if (count < 2 || !pages.isConnected) return;
+  const most = Math.min(count, 300), number = el('span', { className: 'page-number', textContent: `1 / ${count}` });
+  pages.after(number);
+  const near = new IntersectionObserver((seen) => { for (const s of seen) if (s.isIntersecting && s.target.dataset.src) { s.target.src = s.target.dataset.src; delete s.target.dataset.src; } }, { root: pages, rootMargin: '100%' });
+  for (let n = 1; n < most; n++) { const next = page(n); next.dataset.src = next.src; next.removeAttribute('src'); pages.append(next); near.observe(next); }
+  pages.onscroll = () => { number.textContent = `${Math.min(most, Math.round(pages.scrollTop / pages.clientHeight) + 1)} / ${count}`; };
+}
 function fillPreview(card, view, file) {
   const picture = (note) => shellPicture(view, file, 1024, note);
-  if (file.kind === 'image' && file.direct) {
+  if (hidden(file)) picture('Previews are off for this type. Turn them on in Settings.');
+  else if (file.kind === 'image' && file.direct) {
     view.append(el('img', { src: url('raw', file), alt: '', draggable: false, onerror: (e) => { e.target.remove(); picture(); } }));
   } else if (file.kind === 'text') {
-    fetch(url('raw', file)).then((r) => (r.ok ? decodeText(r) : Promise.reject())).then((t) => view.append(el('pre', { textContent: t || 'This file is empty.' }))).catch(() => picture());
+    const table = /\.(csv|tsv)$/i.test(file.name);
+    fetch(url('raw', file)).then((r) => (r.ok ? decodeText(r) : Promise.reject())).then((t) => (table && t ? Office.csv(reader(view), t) : showText(view, t))).catch(() => picture());
   } else if (file.kind === 'pdf') {
-    view.append(el('img', { src: url('page', file), alt: '', className: 'paper', draggable: false, onerror: (e) => { e.target.remove(); picture(); } }));
+    const pages = reader(view);
+    const page = (n) => el('img', { src: url('page', file, { n }), alt: '', className: 'paper', draggable: false });
+    const first = page(0);
+    first.onerror = () => { pages.remove(); picture(); };
+    first.onload = () => showPages(pages, file, page);
+    pages.append(first);
+  } else if (Office[file.kind] && file.direct) {
+    const pages = reader(view);
+    pages.classList.add('waiting');
+    Office[file.kind](pages, url('raw', file), file.size, size)
+      .then((done) => { if (done) card.addEventListener('gone', done, { once: true }); })
+      .catch(() => { pages.remove(); picture('No preview. The file may be damaged or locked with a password.'); })
+      .finally(() => pages.classList.remove('waiting'));
+  } else if (file.kind === 'archive' || file.kind === 'old office' || file.kind === 'other') {
+    fetch(url('peek', file)).then((r) => (r.ok ? decodeText(r) : Promise.reject()))
+      .then((t) => (file.kind === 'archive' ? Office.archive(reader(view), t, size) : file.kind === 'old office' ? showPaper(view, t) : showText(view, t)))
+      .catch(() => { view.querySelector('.reader')?.remove(); picture(); });
   } else if ((file.kind === 'video' || file.kind === 'audio') && file.direct) {
     addPlayer(card, view, file);
   } else picture(file.kind === 'video' ? 'This video type cannot be played here.' : undefined);
@@ -389,6 +437,7 @@ function drawWave({ canvas, peaks }, at) {
 }
 /** Lets go of the file so Windows can move it. */
 function stopPlayer() {
+  topCard()?.dispatchEvent(new Event('gone'));
   if (!player) return;
   const { media } = player;
   player = null;
@@ -438,11 +487,12 @@ function tile(file) {
   button.load = async (px) => {
     if (px <= sharp || session !== owner) return;
     sharp = px;
-    const small = () => fetch(url('thumb', file, { px }));
+    const small = () => fetch(url('thumb', file, { px, icon: Number(hidden(file)) }));
     try {
       // Windows often has only an app icon for a PDF, so draw its first page instead.
-      let r = file.kind === 'pdf' ? await fetch(url('page', file, { px: Math.max(px, 320) })) : await small();
-      if (!r.ok && file.kind === 'pdf') r = await small();
+      const pdf = file.kind === 'pdf' && !hidden(file);
+      let r = pdf ? await fetch(url('page', file, { px: Math.max(px, 320) })) : await small();
+      if (!r.ok && pdf) r = await small();
       if (!r.ok) return;
       const src = URL.createObjectURL(await r.blob());
       if (px !== sharp) return URL.revokeObjectURL(src);
@@ -582,7 +632,7 @@ function render() {
     card?.remove();
     $('stack').prepend(makeCard(file));
     const next = line[line.indexOf(file) + 1];
-    if (next?.kind === 'image' && next.direct) new Image().src = url('raw', next);
+    if (next?.kind === 'image' && next.direct && !hidden(next)) new Image().src = url('raw', next);
   }
   drawBars(line);
 }
@@ -595,6 +645,7 @@ function enableDrag(card) {
   const threshold = () => Math.min(140, $('stack').clientWidth * 0.28);
   card.onpointerdown = (e) => {
     if (grab || e.button || !e.isPrimary || e.target.closest('button, input') || locked) return;
+    if (e.target.matches('.reader') && (e.offsetX > e.target.clientWidth || e.offsetY > e.target.clientHeight)) return; // its scroll bar
     // The card may still be gliding back. Pick it up from where it is on screen.
     const offset = new DOMMatrix(getComputedStyle(card).transform).m41;
     for (const a of card.getAnimations()) a.cancel();
@@ -756,6 +807,32 @@ function setLook(change, fade = true) {
 }
 systemDark.onchange = () => { if (look.mode === 'system') setLook({}); };
 function showPractice() { $('practice-title').hidden = $('practice').hidden = !prefs.practice; drawColumn(); }
+/** Turns the previews of these types on or off, and redraws only the files it affects. */
+function setPreviews(types, on) {
+  const changed = new Set(types.filter((type) => typesOff.has(type) === on));
+  for (const type of changed) if (on) typesOff.delete(type); else typesOff.add(type);
+  prefs.hide = [...typesOff].join();
+  savePrefs();
+  showSwitches();
+  for (const file of [...tiles.keys()]) if (changed.has(previewType(file))) tiles.delete(file);
+  if (!session || $('deck').hidden) return;
+  if (session.at && changed.has(previewType(session.at))) { stopPlayer(); topCard()?.remove(); }
+  render();
+}
+const switches = Object.entries(PREVIEWS).map(([type, [name, examples]]) => {
+  const input = el('input', { type: 'checkbox', onchange: () => setPreviews([type], input.checked) });
+  input.setAttribute('role', 'switch');
+  input.dataset.type = type;
+  $('types').append(el('label', {}, el('span', {}, el('b', { textContent: name }), el('small', { textContent: examples })), input));
+  return input;
+});
+/** The switch at the top is on while any type is on. */
+function showSwitches() {
+  for (const input of switches) input.checked = !typesOff.has(input.dataset.type);
+  $('show-previews').checked = typesOff.size < switches.length;
+}
+$('show-previews').onchange = (e) => setPreviews(Object.keys(PREVIEWS), e.target.checked);
+showSwitches();
 $('show-practice').checked = prefs.practice;
 $('show-practice').onchange = (e) => { prefs.practice = e.target.checked; savePrefs(); showPractice(); };
 const miniApp = (theme) => { const node = el('div', { className: 'mini-app' }, el('div'), el('div')); node.dataset.theme = theme; return node; };
@@ -780,6 +857,20 @@ for (const [accent, [label, color]] of Object.entries({ ...ACCENTS, custom: ['Cu
 
 // ---- Window ----
 const tell = (message) => window.ipc?.postMessage(message);
+// The wheel and the scroll keys move the open settings page from anywhere in the window, not only from above the page itself.
+const openPage = () => settings.querySelector('.page:not([hidden])');
+settings.addEventListener('wheel', (e) => {
+  if (e.ctrlKey || e.target.closest('.page')) return;
+  openPage().scrollBy({ top: e.deltaMode ? e.deltaY * 40 : e.deltaY, behavior: calm.matches ? 'auto' : 'smooth' });
+}, { passive: true });
+settings.addEventListener('keydown', (e) => {
+  const page = openPage(), step = { ArrowDown: 90, ArrowUp: -90, PageDown: page.clientHeight * .9, PageUp: page.clientHeight * -.9, Home: -page.scrollHeight, End: page.scrollHeight }[e.key];
+  if (!step || e.ctrlKey || e.altKey || e.target.matches('input:not([type=checkbox])')) return; // the theme choices use the arrow keys themselves
+  e.preventDefault();
+  page.scrollBy({ top: step, behavior: calm.matches || e.repeat ? 'auto' : 'smooth' });
+});
+$('author').onclick = (e) => { e.preventDefault(); tell('author'); };
+call('about').then(({ version }) => { $('version').textContent = `Tinderust ${version}`; }).catch(() => {});
 for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => tell(b.dataset.window);
 $('edges').append(...['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((edge) => {
   const strip = el('div', { onpointerdown: (e) => { if (!e.button) tell(`resize:${edge}`); } });
@@ -788,6 +879,7 @@ $('edges').append(...['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((edge) => 
 }));
 let resizing;
 addEventListener('resize', () => { menu.hidePopover(); cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => { if (!$('deck').hidden) drawBars(queued()); }); });
+const scrollPage = (by) => topCard()?.querySelector('.reader')?.scrollBy({ top: by, behavior: calm.matches ? 'auto' : 'smooth' });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('keydown', (e) => {
   if (settings.open || $('warning').open) return; // nothing behind an open window reacts to keys
@@ -796,7 +888,8 @@ addEventListener('keydown', (e) => {
   if (e.altKey || e.metaKey || e.shiftKey) return;
   if (e.ctrlKey) { if (e.key.toLowerCase() === 'z' && !e.repeat) { e.preventDefault(); undo(); } return; }
   if ($('deck').hidden) return;
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); player?.seekBy(e.key === 'ArrowUp' ? 5 : -5); return; }
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); if (player) player.seekBy(e.key === 'ArrowUp' ? 5 : -5); else scrollPage(e.key === 'ArrowUp' ? -120 : 120); return; }
+  if (e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); scrollPage((e.key === 'PageUp' ? -1 : 1) * ($('stack').querySelector('.card:not(.leaving) .reader')?.clientHeight ?? 0)); return; }
   if (e.repeat) return; // A held key repeats. Ignoring repeats keeps one press to one file.
   if (e.key === 'ArrowLeft') { e.preventDefault(); decide('delete'); }
   if (e.key === 'ArrowRight') { e.preventDefault(); decide('keep'); }

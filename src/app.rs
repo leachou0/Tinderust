@@ -59,10 +59,27 @@ fn kind(p: &Path) -> (&'static str, Option<&'static str>) {
         "flac" => ("audio", Some("audio/flac")),
         "weba" => ("audio", Some("audio/webm")),
         "pdf" => ("pdf", None),
+        // These are zip files inside. The page unpacks the parts it needs and draws them itself.
+        "docx" | "docm" | "dotx" => ("word", Some("application/octet-stream")),
+        "pptx" | "pptm" | "ppsx" | "potx" => ("slides", Some("application/octet-stream")),
+        "xlsx" | "xlsm" | "xltx" => ("sheet", Some("application/octet-stream")),
+        "odt" | "ods" | "odp" => ("odf", Some("application/octet-stream")),
+        "epub" => ("book", Some("application/octet-stream")),
+        "zip" | "jar" | "cbz" | "apk" | "xpi" | "vsix" | "msix" | "appx" | "whl" => ("zip", Some("application/octet-stream")),
+        "ttf" | "otf" | "woff" | "woff2" => ("font", Some("application/octet-stream")),
+        "doc" | "dot" | "xls" | "xlt" | "ppt" | "pps" | "rtf" => ("old office", None),
+        "rar" | "7z" | "tar" | "iso" | "cab" => ("archive", None),
         "txt" | "md" | "csv" | "tsv" | "log" | "json" | "xml" | "yml" | "yaml" | "ini" | "html" | "htm" | "css" | "js" | "ts" | "py"
         | "java" | "c" | "cpp" | "h" | "cs" | "rs" | "go" | "sh" | "ps1" | "bat" | "cmd" | "sql" | "srt" | "vtt" | "toml" => ("text", Some("text/plain")),
         _ => ("other", None),
     }
+}
+
+/// True for the start of a UTF-8 or UTF-16 text file. Its last character may be cut in half.
+fn looks_like_text(start: &[u8]) -> bool {
+    if start.starts_with(&[0xff, 0xfe]) { return true; }
+    let valid = match std::str::from_utf8(start) { Ok(t) => t, Err(e) if e.error_len().is_none() => std::str::from_utf8(&start[..e.valid_up_to()]).unwrap(), Err(_) => return false };
+    !valid.is_empty() && !valid.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t' | '\x0c' | '\x1b'))
 }
 
 /// Regular, visible, local files directly in the folder, and how many entries were left out.
@@ -200,6 +217,8 @@ impl App {
                 json!({ "label": label, "path": path, "count": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
             }).collect())),
             "pick" => Ok(Body::Json(json!({ "path": shell::pick_folder(self.owner).map_err(|e| format!("The folder window did not open. {}", e.message()))? }))),
+            "about" => Ok(Body::Json(json!({ "version": env!("CARGO_PKG_VERSION") }))),
+            "pages" => Ok(Body::Json(json!({ "count": shell::pdf_count(self.regular(num("sid"), num("id"))?).map_err(|e| e.message())? }))),
             "open" => self.open(body["path"].as_str().unwrap_or(""), body["sure"] == true),
             "demo" => { demo::fill(&self.ctx.demo_dir); self.open(&self.ctx.demo_dir.to_string_lossy(), false) }
             "delete" => self.delete(num("sid"), num("id")),
@@ -213,13 +232,30 @@ impl App {
         let ok = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
         if ok { Ok(path) } else { Err("It is no longer in the folder.".into()) }
     }
-    pub fn thumb(&self, sid: u64, id: u64, px: i32) -> Reply {
-        let (data, icon) = shell::thumbnail(&self.regular(sid, id)?, px.clamp(32, 1600)).map_err(|e| e.message())?;
+    pub fn thumb(&self, sid: u64, id: u64, px: i32, icon_only: bool) -> Reply {
+        let (data, icon) = shell::thumbnail(&self.regular(sid, id)?, px.clamp(32, 1600), icon_only).map_err(|e| e.message())?;
         Ok(Body::Raw { status: if icon { 203 } else { 200 }, mime: "image/png", data, range: None })
     }
-    pub fn page(&self, sid: u64, id: u64) -> Reply {
-        let data = shell::pdf_page(self.regular(sid, id)?).map_err(|e| e.message())?;
+    pub fn page(&self, sid: u64, id: u64, number: u32) -> Reply {
+        let data = shell::pdf_page(self.regular(sid, id)?, number).map_err(|e| e.message())?;
         Ok(Body::Raw { status: 200, mime: "image/png", data, range: None })
+    }
+    /// Text for files the page cannot read by itself: old Office files, archive listings, and
+    /// anything else that turns out to be plain text.
+    pub fn peek(&self, sid: u64, id: u64) -> Reply {
+        let path = self.regular(sid, id)?;
+        let plain = || std::fs::File::open(&path).ok().and_then(|f| {
+            let mut start = Vec::new();
+            f.take(64 << 10).read_to_end(&mut start).ok()?;
+            looks_like_text(&start).then_some(start)
+        });
+        let data = match kind(&path).0 {
+            // Many programs save web pages or plain tables with an old Office ending.
+            "old office" => shell::office_text(&path).or_else(plain),
+            "archive" => shell::archive_list(&path),
+            _ => plain(),
+        };
+        Ok(Body::Raw { status: 200, mime: "text/plain", data: data.ok_or("No preview for this file.")?, range: None })
     }
     /// File contents. Media is served in slices, so a large video never sits in memory.
     pub fn raw(&self, sid: u64, id: u64, range: Option<&str>) -> Reply {
@@ -238,7 +274,7 @@ impl App {
         let fail = |_| "It cannot be read.".to_string();
         let size = std::fs::metadata(&path).map_err(fail)?.len();
         if kind == "text" {
-            return Ok(Body::Raw { status: 200, mime, data: read(0, 16 << 10).map_err(fail)?, range: None });
+            return Ok(Body::Raw { status: 200, mime, data: read(0, 256 << 10).map_err(fail)?, range: None });
         }
         if let Some((from, to)) = range.and_then(|r| r.strip_prefix("bytes=")?.split_once('-')) {
             let start: u64 = from.parse().map_err(|_| "Bad range.")?;
@@ -345,6 +381,11 @@ mod tests {
             assert!(app.call("delete", &json!({ "sid": s["sid"], "id": 999999 })).is_err());
             assert!(app.call("delete", &json!({ "sid": "x", "id": "../x" })).is_err());
         });
+    }
+    #[test]
+    fn text_is_told_apart_from_other_data() {
+        for yes in ["plain".as_bytes(), "şu \u{1F600}\r\n".as_bytes(), &"aş".as_bytes()[..2], &[0xff, 0xfe, b'a', 0]] { assert!(looks_like_text(yes), "{yes:?}"); }
+        for no in [&b""[..], b"MZ\x90\x00", b"a\x00b", b"\xff\xd8\xff", b"abc\x01"] { assert!(!looks_like_text(no), "{no:?}"); }
     }
     #[test]
     fn slices_join_up_to_the_whole_file() {

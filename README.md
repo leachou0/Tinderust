@@ -86,24 +86,6 @@ Hidden, system, linked and online-only files are left out. If Windows cannot mov
 
 The app has no account and no tracking, and it opens no network port. It keeps its settings in `%LOCALAPPDATA%\Tinderust`.
 
-## Build it yourself
-
-You need [Rust](https://rustup.rs) and the Microsoft C++ build tools.
-
-```powershell
-cargo test
-cargo build --release
-```
-
-The app is then at `target\release\Tinderust.exe`. If the linker reports `LNK1104`, the folder path is too long. Set `CARGO_TARGET_DIR` to a short path such as `C:\t`.
-
-| Path | What it holds |
-| --- | --- |
-| `src/guard.rs` | Which folders are blocked |
-| `src/shell.rs` | Recycle Bin, folder window, thumbnails, PDF pages |
-| `src/app.rs` | Sessions, deletes, undo, previews |
-| `ui/` | The interface, built into the .exe |
-
 ## License
 
 [MIT](LICENSE). The interface font is [Inter](https://rsms.me/inter/), under the [SIL Open Font License](assets/inter-LICENSE.txt).

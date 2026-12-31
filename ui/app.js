@@ -1,0 +1,524 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const ICONS = {
+  cards: '<rect x="8" y="3" width="12" height="15" rx="2"/><path d="m5 7-1.3.4a2 2 0 0 0-1.3 2.5l3 9.3a2 2 0 0 0 2.5 1.3L14 18.6"/>',
+  downloads: '<path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/>',
+  pictures: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 16-5-5L5 20"/>',
+  videos: '<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9 5 3-5 3z"/>',
+  music: '<path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
+  desktop: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4"/>',
+  documents: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6m-6 4h6"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2.5 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  practice: '<path d="M9 3h6m-5 0v6L4.5 18a2 2 0 0 0 1.7 3h11.6a2 2 0 0 0 1.7-3L14 9V3M7.5 14h9"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  square: '<rect x="5" y="5" width="14" height="14" rx="1.5"/>', down: '<path d="m6 9 6 6 6-6"/>', check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  external: '<path d="M14 4h6v6m0-6-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 7m4 4v6m4-6v6"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>', pause: '<path d="M8.5 6v12m7-12v12" stroke-width="3"/>',
+  sound: '<path d="M11 5 6.5 9H3v6h3.5l4.5 4zM15.5 9a4 4 0 0 1 0 6m2.7-8.7a8 8 0 0 1 0 11.4"/>', muted: '<path d="M11 5 6.5 9H3v6h3.5l4.5 4zM16 9.5l5 5m0-5-5 5"/>',
+};
+function paint(svg, name) {
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = ICONS[name];
+  return svg;
+}
+const icon = (name) => paint(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), name);
+for (const svg of document.querySelectorAll('svg[data-icon]')) paint(svg, svg.dataset.icon);
+
+async function call(name, body = {}) {
+  const response = await fetch(`/api/${name}`, { method: 'POST', body: JSON.stringify(body) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+const size = (n) => {
+  if (n < 1000) return `${n} bytes`;
+  for (const unit of ['KB', 'MB', 'GB', 'TB']) { n /= 1000; if (n < 999.5 || unit === 'TB') return `${n < 10 ? n.toFixed(1) : Math.round(n)} ${unit}`; }
+};
+const sum = (files) => files.reduce((n, f) => n + f.size, 0);
+const day = (ms) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const clock = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
+const count = (n) => `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'}`;
+
+const KINDS = { all: 'All', image: 'Photos', video: 'Videos', audio: 'Sounds', document: 'Documents', other: 'Other' };
+const group = (file) => (file.kind === 'pdf' || file.kind === 'text' ? 'document' : file.kind);
+const SORTS = { size: (a, b) => b.size - a.size, old: (a, b) => a.mtime - b.mtime, new: (a, b) => b.mtime - a.mtime };
+
+// Each folder keeps its own place: { sid, name, path, files, queue, history, filter }.
+// Switching folders and coming back loses nothing, and undo still works.
+const opened = new Map(); // path -> folder state
+let session = null;       // folder on screen
+let places = [];          // standard folders for the left column
+let demoPath = null;
+let added = JSON.parse(localStorage.getItem('added') || '[]');
+let locked = false;       // true while an undo is running
+let soundOn = false;      // videos start silent until the user turns sound on
+let player = null;        // { media, toggle(), seekBy(), mute() } for the current card
+let toastTimer;
+
+const queued = () => (session ? session.queue.filter((f) => session.filter === 'all' || group(f) === session.filter) : []);
+const url = (path, file, extra = {}) => `/${path}?${new URLSearchParams({ sid: session.sid, id: file.id, ...extra })}`;
+function toast(text) {
+  clearTimeout(toastTimer);
+  $('toast').textContent = text;
+  toastTimer = setTimeout(() => ($('toast').textContent = ''), 6000);
+}
+function show(view) {
+  for (const id of ['welcome', 'deck', 'done']) $(id).hidden = id !== view;
+  $('reveal').disabled = view !== 'deck';
+}
+
+// ---- Left column ----
+function folderRow({ label, path, count: total, symbol, onclick, onforget }) {
+  const state = path && opened.get(path);
+  const amount = state ? state.queue.length : total;
+  const button = el('button', { title: path || label, onclick }, icon(symbol), el('b', { textContent: label }), el('i', { textContent: amount === undefined ? '' : amount.toLocaleString() }));
+  button.setAttribute('aria-current', String(Boolean(session && path === session.path)));
+  const row = el('div', { className: 'folder' }, button);
+  if (onforget) {
+    const forget = el('button', { className: 'mini forget', title: 'Remove from this list. Files stay where they are.', onclick: onforget }, icon('x'));
+    forget.setAttribute('aria-label', `Remove ${label} from this list`);
+    row.append(forget);
+  }
+  return row;
+}
+function drawColumn() {
+  $('places').replaceChildren(...places.map((p) => folderRow({ ...p, symbol: p.label.toLowerCase(), onclick: () => go(p.path) })));
+  $('added').replaceChildren(...(added.length ? added.map((p) => folderRow({ ...p, symbol: 'folder', onclick: () => go(p.path), onforget: () => { added = added.filter((a) => a !== p); saveAdded(); } })) : [el('p', { className: 'none', textContent: 'Use + to add a folder.' })]));
+  $('practice').replaceChildren(folderRow({ label: 'Demo files', path: demoPath, symbol: 'practice', onclick: () => (demoPath && session?.path !== demoPath && opened.get(demoPath)?.queue.length ? go(demoPath) : go(null, 'demo')) }));
+  const all = [...opened.values()], past = all.flatMap((s) => s.history), deleted = past.filter((h) => h.action === 'delete');
+  $('freed').textContent = deleted.length ? size(sum(deleted.map((h) => h.file))) : '0 MB';
+  $('tally-deleted').textContent = `${deleted.length.toLocaleString()} deleted`;
+  $('tally-kept').textContent = `${(past.length - deleted.length).toLocaleString()} kept`;
+  $('sorted').style.transform = `scaleX(${session ? session.history.length / Math.max(1, session.history.length + session.queue.length) : 0})`;
+  $('review').disabled = !deleted.length;
+  $('undo').disabled = locked || !session?.history.length;
+}
+function saveAdded() { localStorage.setItem('added', JSON.stringify(added)); drawColumn(); }
+
+/** Opens a folder, or returns to where the user left off. Choosing the current folder scans it again. */
+let ticket = 0;
+async function go(path, name = 'open') {
+  if (locked) return false;
+  const mine = ++ticket;
+  const known = path && opened.get(path);
+  if (known) await Promise.all(known.history.map((h) => h.request)); // so a new scan never lists a file on its way out
+  if (mine !== ticket) return false;
+  if (known && known !== session && known.queue.length) { session = known; enter(); return true; }
+  try {
+    const data = await call(name, { path });
+    if (mine !== ticket) return false; // The user has already picked something else.
+    const before = opened.get(data.path);
+    // A new scan keeps the record of what was done, and leaves out files already marked as kept.
+    const history = before?.history ?? [];
+    const kept = new Set(history.filter((h) => h.action === 'keep').map((h) => `${h.file.name}|${h.file.mtime}`));
+    const queue = data.files.filter((f) => !kept.has(`${f.name}|${f.mtime}`)).sort(SORTS[$('order').value]);
+    if (name === 'demo') demoPath = data.path;
+    session = Object.assign(before ?? { history, filter: 'all' }, { sid: data.sid, name: name === 'demo' ? 'Demo files' : data.name, path: data.path, files: data.files, queue });
+    if (!queue.some((f) => session.filter === 'all' || group(f) === session.filter)) session.filter = 'all';
+    opened.set(data.path, session);
+    enter();
+    if (data.skipped) toast(`${count(data.skipped)} left out: hidden, system, linked or online-only.`);
+    return data;
+  } catch (e) { toast(e.message); return false; }
+}
+function enter() {
+  setPull(0);
+  $('folder-name').textContent = session.name;
+  $('folder-name').title = session.path;
+  render();
+}
+async function choose() {
+  $('pick').disabled = $('add').disabled = true;
+  try {
+    const { path } = await call('pick');
+    const data = path && (await go(path));
+    if (data?.path && !places.some((p) => p.path === data.path) && data.path !== demoPath && !added.some((a) => a.path === data.path)) {
+      added = [{ label: data.name, path: data.path }, ...added].slice(0, 8);
+      saveAdded();
+    }
+  } catch (e) { toast(e.message); }
+  $('pick').disabled = $('add').disabled = false;
+}
+$('pick').onclick = $('add').onclick = choose;
+$('order').onchange = () => {
+  for (const s of opened.values()) s.queue.sort(SORTS[$('order').value]);
+  $('order').blur(); // so the arrow keys go back to swiping
+  if (!$('deck').hidden) render();
+};
+
+// ---- Previews ----
+async function decodeText(response) {
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  // Only the start of the file is sent, so the last character may be cut in half: stream mode allows that.
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true }); }
+  catch { return new TextDecoder('windows-1254').decode(bytes); }
+}
+/** Shows Windows' own thumbnail, or the file type icon when there is none. */
+async function shellPicture(view, file, px, note) {
+  const response = await fetch(url('thumb', file, { px })).catch(() => null);
+  if (!response?.ok) { view.append(el('p', { className: 'hint', textContent: 'No preview for this file.' })); return; }
+  const src = URL.createObjectURL(await response.blob());
+  const icon = response.status === 203;
+  view.prepend(el('img', { src, alt: '', draggable: false, className: icon ? 'icon' : '', onload: () => URL.revokeObjectURL(src) }));
+  if (icon || note) view.append(el('p', { className: 'hint', textContent: note || 'No preview for this type.' }));
+}
+function fillPreview(card, view, file) {
+  const picture = (note) => shellPicture(view, file, 1024, note);
+  if (file.kind === 'image' && file.direct) {
+    view.append(el('img', { src: url('raw', file), alt: '', draggable: false, onerror: (e) => { e.target.remove(); picture(); } }));
+  } else if (file.kind === 'text') {
+    fetch(url('raw', file)).then((r) => (r.ok ? decodeText(r) : Promise.reject())).then((t) => view.append(el('pre', { textContent: t || 'This file is empty.' }))).catch(() => picture());
+  } else if (file.kind === 'pdf') {
+    view.append(el('img', { src: url('page', file), alt: '', className: 'paper', draggable: false, onerror: (e) => { e.target.remove(); picture(); } }));
+  } else if ((file.kind === 'video' || file.kind === 'audio') && file.direct) {
+    addPlayer(card, view, file);
+  } else picture(file.kind === 'video' ? 'This video type cannot be played here.' : undefined);
+}
+function addPlayer(card, view, file) {
+  const video = file.kind === 'video';
+  const media = el(file.kind, { src: url('raw', file), preload: 'metadata', playsInline: true, loop: video, muted: video && !soundOn });
+  const play = el('button', { title: 'Play or pause (Space)' }, icon('play'));
+  play.setAttribute('aria-label', 'Play');
+  const bar = el('i');
+  const seek = el('div', { className: 'seek', title: 'Up and Down arrow keys skip 5 seconds' }, el('div', { className: 'track' }, bar));
+  const time = el('span', { className: 'time', textContent: '0:00' });
+  const sound = el('button', { title: 'Sound (M)' });
+  const row = el('div', { className: 'player' }, play, seek, time);
+  if (video) row.append(sound);
+  view.append(media);
+  view.after(row);
+
+  let wave = null;
+  const label = () => { sound.replaceChildren(icon(media.muted ? 'muted' : 'sound')); sound.setAttribute('aria-label', media.muted ? 'Unmute' : 'Mute'); };
+  const face = (name, text) => { play.replaceChildren(icon(name)); play.setAttribute('aria-label', text); };
+  const progress = () => {
+    const at = media.duration ? media.currentTime / media.duration : 0;
+    bar.style.transform = `scaleX(${at})`;
+    time.textContent = `${clock(media.currentTime)} / ${clock(media.duration)}`;
+    if (wave) drawWave(wave, at);
+  };
+  const tick = () => { if (!media.isConnected) return; progress(); if (!media.paused) requestAnimationFrame(tick); };
+  media.onplay = () => { face('pause', 'Pause'); tick(); };
+  media.onpause = () => face('play', 'Play');
+  media.onloadedmetadata = media.onseeked = progress;
+  media.onended = progress;
+  media.onerror = () => {
+    media.remove(); row.remove();
+    if (player?.media === media) player = null;
+    shellPicture(view, file, 1024, video ? 'This video type cannot be played here.' : 'This sound type cannot be played here.');
+  };
+  const jump = (e) => {
+    const box = seek.getBoundingClientRect();
+    if (media.duration) media.currentTime = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * media.duration;
+  };
+  seek.onpointerdown = (e) => { e.stopPropagation(); seek.setPointerCapture(e.pointerId); jump(e); };
+  seek.onpointermove = (e) => { if (seek.hasPointerCapture(e.pointerId)) jump(e); };
+  play.onclick = () => (media.paused ? media.play().catch(() => {}) : media.pause());
+  sound.onclick = () => { media.muted = !media.muted; soundOn = !media.muted; label(); };
+  label();
+  player = { media, toggle: play.onclick, mute: video ? sound.onclick : () => {}, seekBy: (s) => (media.currentTime = Math.max(0, Math.min(media.duration || 0, media.currentTime + s))) };
+  if (video) media.play().catch(() => {});
+  else if (file.size < 60e6) loadWave(view, file).then((w) => { wave = w; if (w) progress(); });
+}
+async function loadWave(view, file) {
+  try {
+    const bytes = await (await fetch(url('raw', file))).arrayBuffer();
+    const sound = await new OfflineAudioContext(1, 1, 22050).decodeAudioData(bytes);
+    const data = sound.getChannelData(0), bars = 110, step = Math.max(1, Math.floor(data.length / bars)), peaks = [];
+    for (let b = 0; b < bars; b++) {
+      let top = 0;
+      for (let i = b * step, end = Math.min(data.length, i + step), hop = Math.max(1, step >> 9); i < end; i += hop) top = Math.max(top, Math.abs(data[i]));
+      peaks.push(top);
+    }
+    const max = Math.max(...peaks) || 1;
+    const canvas = el('canvas');
+    view.append(canvas);
+    return { canvas, peaks: peaks.map((p) => p / max) };
+  } catch { view.append(el('p', { className: 'hint', textContent: 'Press Play to listen.' })); return null; }
+}
+function drawWave({ canvas, peaks }, at) {
+  const ratio = devicePixelRatio, w = canvas.clientWidth * ratio, h = canvas.clientHeight * ratio;
+  if (canvas.width !== Math.round(w) || canvas.height !== Math.round(h)) { canvas.width = w; canvas.height = h; }
+  const g = canvas.getContext('2d'), style = getComputedStyle(document.documentElement), gap = w / peaks.length;
+  g.clearRect(0, 0, w, h);
+  peaks.forEach((p, i) => {
+    g.fillStyle = style.getPropertyValue(i / peaks.length < at ? '--accent' : '--wave');
+    const tall = Math.max(gap * 0.6, p * h);
+    g.beginPath();
+    g.roundRect(i * gap, (h - tall) / 2, gap * 0.6, tall, gap * 0.3);
+    g.fill();
+  });
+}
+/** Lets go of the file so Windows can move it. */
+function stopPlayer() {
+  if (!player) return;
+  const { media } = player;
+  player = null;
+  media.onerror = null;
+  media.pause();
+  media.removeAttribute('src');
+  media.load();
+}
+
+// ---- Cards ----
+const typeName = (file) => (/\.([^.]{1,8})$/.exec(file.name)?.[1].toUpperCase() ?? 'No') + ' file';
+function makeCard(file) {
+  const view = el('div', { className: 'view' });
+  const card = el('article', { className: 'card' }, view,
+    el('div', { className: 'about' }, el('h3', { textContent: file.name, title: file.name }),
+      el('p', {}, el('span', { textContent: size(file.size) }), el('span', { textContent: day(file.mtime) }), el('span', { textContent: typeName(file) }))),
+    el('div', { className: 'stamp bin', textContent: 'Delete' }), el('div', { className: 'stamp keep', textContent: 'Keep' }));
+  card.dataset.id = file.id;
+  fillPreview(card, view, file);
+  enableDrag(card);
+  return card;
+}
+const topCard = () => $('stack').querySelector('.card:not(.leaving)');
+const tints = [document.querySelector('.tint.bin'), document.querySelector('.tint.keep')];
+/** Shows which way the card is heading. Sets opacity on each element directly, so a drag never restyles the page. */
+function setPull(x, card = topCard()) {
+  const bin = Math.min(1, Math.max(0, -x)), keep = Math.min(1, Math.max(0, x));
+  tints[0].style.opacity = bin;
+  tints[1].style.opacity = keep;
+  if (!card) return;
+  card.querySelector('.stamp.bin').style.opacity = bin;
+  card.querySelector('.stamp.keep').style.opacity = keep;
+}
+const tiles = new Map(); // kept between cards so thumbnails do not reload
+function tile(file) {
+  if (tiles.has(file)) return tiles.get(file);
+  const img = el('img', { alt: '', draggable: false });
+  const owner = session;
+  const button = el('button', { title: `Jump to ${file.name}`, onclick: () => {
+    if (locked || session !== owner) return;
+    session.queue = [file, ...session.queue.filter((f) => f !== file)];
+    button.blur();
+    render();
+  } }, img, el('span', { textContent: file.name }));
+  const small = () => fetch(url('thumb', file, { px: 192 }));
+  // Windows often has only an app icon for a PDF, so draw its first page instead.
+  (file.kind === 'pdf' ? fetch(url('page', file, { px: 320 })).then((r) => (r.ok ? r : small())) : small()).then(async (r) => {
+    if (!r.ok) return;
+    if (file.kind === 'pdf') img.className = 'sheet';
+    if (r.status === 203) img.className = 'icon';
+    img.src = URL.createObjectURL(await r.blob());
+    img.onload = () => URL.revokeObjectURL(img.src);
+  }).catch(() => {});
+  if (tiles.size > 400) tiles.clear();
+  tiles.set(file, button);
+  return button;
+}
+function drawBars(line) {
+  $('left').textContent = `${count(line.length)} left, ${size(sum(line))}`;
+  const left = Object.groupBy(session.queue, group);
+  const present = new Set(session.files.map(group));
+  $('kinds').replaceChildren(...Object.entries(KINDS).filter(([k]) => k === 'all' || present.has(k)).map(([k, label]) => {
+    const n = k === 'all' ? session.queue.length : left[k]?.length ?? 0;
+    const button = el('button', { disabled: !n, onclick: () => { if (locked) return; session.filter = k; render(); } }, label, el('i', { textContent: n.toLocaleString() }));
+    button.setAttribute('aria-pressed', String(session.filter === k));
+    return button;
+  }));
+  const room = Math.max(2, Math.floor(($('next').clientWidth - 24) / 120));
+  $('next').replaceChildren(...line.slice(1, room + 1).map(tile));
+  drawColumn();
+}
+function render() {
+  let line = queued();
+  if (!line.length && session.queue.length) {
+    toast(`No ${KINDS[session.filter].toLowerCase()} left here. Showing all files.`);
+    session.filter = 'all';
+    line = queued();
+  }
+  if (!line.length) return review();
+  show('deck');
+  setPull(0);
+  const current = topCard();
+  if (current?.dataset.id !== String(line[0].id)) {
+    stopPlayer();
+    current?.remove();
+    $('stack').prepend(makeCard(line[0]));
+    if (line[1]?.kind === 'image' && line[1].direct) new Image().src = url('raw', line[1]);
+  }
+  drawBars(line);
+}
+
+// While the pointer is down the card follows it exactly. After release, speed and distance decide.
+const FLICK = 0.6; // pixels per millisecond
+const EASE = 'cubic-bezier(.23, 1, .32, 1)';
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const place = (x) => `translateX(${x}px) rotate(${x / 50}deg)`;
+function enableDrag(card) {
+  let grab = null; // { id, x: pointer minus card offset, at, v, t }
+  const threshold = () => Math.min(140, $('stack').clientWidth * 0.28);
+  card.onpointerdown = (e) => {
+    if (grab || e.button || !e.isPrimary || e.target.closest('button') || locked) return;
+    // The card may still be gliding back. Pick it up from where it is on screen.
+    const offset = new DOMMatrix(getComputedStyle(card).transform).m41;
+    for (const a of card.getAnimations()) a.cancel();
+    card.style.transform = place(offset);
+    grab = { id: e.pointerId, x: e.clientX - offset, at: offset, v: 0, t: performance.now() };
+    card.setPointerCapture(e.pointerId);
+  };
+  card.onpointermove = (e) => {
+    if (e.pointerId !== grab?.id) return;
+    const x = e.clientX - grab.x, now = performance.now();
+    if (x === grab.at) return;
+    grab.v = (x - grab.at) / Math.max(now - grab.t, 8);
+    grab.at = x;
+    grab.t = now;
+    card.style.transform = place(x);
+    setPull(x / threshold(), card);
+  };
+  const back = () => {
+    const from = card.style.transform;
+    grab = null;
+    card.style.transform = '';
+    setPull(0, card);
+    card.animate([{ transform: from }, { transform: 'none' }], { duration: calm.matches ? 0 : 260, easing: EASE });
+  };
+  card.onpointerup = (e) => {
+    if (e.pointerId !== grab?.id) return;
+    const { at: x, t, v } = grab;
+    const speed = performance.now() - t > 50 ? 0 : v; // a pointer that rested has no speed
+    const along = speed * Math.sign(x);
+    const go = along > -0.2 && (Math.abs(x) >= threshold() || (along > FLICK && Math.abs(x) > 40));
+    if (!go || locked) return back();
+    grab = null;
+    decide(x < 0 ? 'delete' : 'keep', Math.abs(speed));
+  };
+  card.onpointercancel = (e) => { if (e.pointerId === grab?.id) back(); };
+}
+function throwCard(action, speed) {
+  stopPlayer();
+  const card = topCard();
+  if (!card) return;
+  const side = action === 'delete' ? -1 : 1;
+  const from = new DOMMatrix(getComputedStyle(card).transform).m41;
+  const to = side * (document.querySelector('main').clientWidth / 2 + card.clientWidth / 2 + 60);
+  setPull(side, card);
+  card.classList.add('leaving');
+  // Leaves at the speed it was thrown, within sensible limits. Never holds up the next card.
+  const duration = calm.matches ? 0 : speed ? Math.min(300, Math.max(150, (Math.abs(to - from) / speed) * 1.6)) : 240;
+  card.animate([{ transform: place(from) }, { transform: place(to) }], { duration, easing: speed ? 'cubic-bezier(.3, .6, .6, 1)' : 'ease-out', fill: 'forwards' }).finished.finally(() => card.remove());
+}
+function decide(action, speed = 0) {
+  if (locked || $('deck').hidden) return;
+  const file = queued()[0];
+  if (!file) return;
+  const home = session;
+  home.queue = home.queue.filter((f) => f !== file);
+  const entry = { file, action, home, sid: home.sid };
+  home.history.push(entry);
+  throwCard(action, speed);
+  if (action === 'delete') {
+    entry.request = call('delete', { sid: entry.sid, id: file.id }).then(() => true, (e) => {
+      home.history = home.history.filter((h) => h !== entry);
+      toast(`${file.name} was not deleted. ${e.message}`);
+      if (home.sid === entry.sid) home.queue.push(file); // To the back, never under the user's pointer.
+      if (session === home && !$('deck').hidden) drawBars(queued());
+      else if (!$('done').hidden) review(); else drawColumn();
+      return false;
+    });
+  }
+  render();
+}
+async function putBack(entry) {
+  if (entry.action === 'delete') {
+    if (!(await entry.request)) return false;
+    await call('undo', { sid: entry.sid, id: entry.file.id });
+  }
+  entry.home.history = entry.home.history.filter((h) => h !== entry);
+  return true;
+}
+async function undo() {
+  if (locked || !session?.history.length) return;
+  locked = true;
+  drawColumn();
+  const entry = session.history.at(-1);
+  let restored = false;
+  try { restored = await putBack(entry); } catch (e) { toast(`${entry.file.name} was not put back. ${e.message}`); }
+  locked = false;
+  if (!restored) return drawColumn();
+  if (entry.sid === session.sid) {
+    session.queue.unshift(entry.file);
+    if (session.filter !== 'all' && session.filter !== group(entry.file)) session.filter = 'all';
+    render();
+  } else go(session.path); // The folder was scanned again since. Scan once more so the file shows up.
+}
+
+// ---- Review ----
+function review() {
+  stopPlayer();
+  topCard()?.remove();
+  show('done');
+  const deleted = [...opened.values()].flatMap((s) => s.history).filter((h) => h.action === 'delete');
+  const finished = session && !session.queue.length;
+  $('done-title').textContent = finished ? `${session.name}: all sorted` : 'Deleted files';
+  $('done-text').textContent = deleted.length ? `${count(deleted.length)} in the Recycle Bin, ${size(sum(deleted.map((h) => h.file)))}. Empty the bin to free up the space.` : finished && !session.files.length ? 'No files here. Files inside its subfolders are not shown.' : 'Nothing was deleted.';
+  $('resume').hidden = !session?.queue.length;
+  $('deleted').replaceChildren(...deleted.reverse().map((entry) => {
+    const button = el('button', { className: 'plain', textContent: 'Put back' });
+    button.setAttribute('aria-label', `Put back ${entry.file.name}`);
+    button.onclick = async () => {
+      if (locked) return;
+      button.disabled = true;
+      try {
+        if (await putBack(entry)) {
+          // The file is in its folder again, so it waits at the end of that folder's queue.
+          if (entry.sid === entry.home.sid && !entry.home.queue.includes(entry.file)) entry.home.queue.push(entry.file);
+          if (!$('deck').hidden) return drawBars(queued());
+        }
+        if (!$('done').hidden) review(); else drawColumn();
+      }
+      catch (e) { button.disabled = false; toast(`${entry.file.name} was not put back. ${e.message}`); }
+    };
+    return el('li', {}, el('div', {}, el('b', { textContent: entry.file.name, title: entry.file.name }), el('small', { textContent: `${size(entry.file.size)}, from ${entry.home.name}` })), button);
+  }));
+  drawColumn();
+}
+
+$('delete').onclick = () => decide('delete');
+$('keep').onclick = () => decide('keep');
+$('undo').onclick = undo;
+$('review').onclick = () => { if (!locked) review(); };
+$('resume').onclick = render;
+$('reveal').onclick = () => { const f = queued()[0]; if (f) call('reveal', { sid: session.sid, id: f.id }).catch((e) => toast(e.message)); };
+
+// ---- Window ----
+const tell = (message) => window.ipc?.postMessage(message);
+for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => tell(b.dataset.window);
+$('edges').append(...['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((edge) => {
+  const strip = el('div', { onpointerdown: (e) => { if (!e.button) tell(`resize:${edge}`); } });
+  strip.dataset.edge = edge;
+  return strip;
+}));
+let resizing;
+addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => { if (!$('deck').hidden) drawBars(queued()); }); });
+addEventListener('contextmenu', (e) => e.preventDefault());
+addEventListener('keydown', (e) => {
+  if (e.target.closest?.('select')) return; // arrow keys there choose an order, not a fate
+  if (e.altKey || e.metaKey || e.shiftKey) return;
+  if (e.ctrlKey) { if (e.key.toLowerCase() === 'z' && !e.repeat) { e.preventDefault(); undo(); } return; }
+  if ($('deck').hidden) return;
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); player?.seekBy(e.key === 'ArrowUp' ? 5 : -5); return; }
+  if (e.repeat) return; // A held key repeats. Ignoring repeats keeps one press to one file.
+  if (e.key === 'ArrowLeft') { e.preventDefault(); decide('delete'); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); decide('keep'); }
+  if (e.key === ' ' && player && !e.target.closest?.('aside, .toolbar')) { e.preventDefault(); player.toggle(); }
+  if (e.key.toLowerCase() === 'm') player?.mute();
+});
+// Space also "clicks" a focused button on release. Stop that while it controls playback.
+addEventListener('keyup', (e) => { if (e.key === ' ' && player && !$('deck').hidden && !e.target.closest?.('aside, .toolbar')) e.preventDefault(); });
+
+show('welcome');
+drawColumn();
+call('places').then((found) => { places = found; drawColumn(); }).catch((e) => toast(e.message));

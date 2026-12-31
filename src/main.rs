@@ -1,0 +1,142 @@
+#![windows_subsystem = "windows"]
+mod app;
+mod demo;
+mod guard;
+mod shell;
+
+use app::{App, Body};
+use std::borrow::Cow;
+use std::sync::Arc;
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
+    window::{Icon, ResizeDirection, Window, WindowBuilder},
+};
+use windows::Win32::UI::Shell::FOLDERID_LocalAppData;
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+use windows::core::{HSTRING, w};
+use wry::{NewWindowResponse, WebContext, WebViewBuilder, http::{Request, Response}};
+
+const HOME: &str = "http://swipe.localhost/";
+const PAGE_RULES: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+// Files are untrusted. If one were ever opened as a page, this stops it doing anything.
+const FILE_RULES: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+fn reply(status: u16, mime: &str, rules: &str, range: Option<String>, data: impl Into<Cow<'static, [u8]>>) -> Response<Cow<'static, [u8]>> {
+    let mut r = Response::builder().status(status).header("Content-Type", mime).header("Content-Security-Policy", rules)
+        .header("X-Content-Type-Options", "nosniff").header("Cache-Control", "no-store").header("Accept-Ranges", "bytes");
+    if let Some(range) = range { r = r.header("Content-Range", range); }
+    r.body(data.into()).unwrap()
+}
+fn finish(result: Result<Body, String>) -> Response<Cow<'static, [u8]>> {
+    match result {
+        Ok(Body::Json(v)) => reply(200, "application/json", FILE_RULES, None, v.to_string().into_bytes()),
+        Ok(Body::Raw { status, mime, data, range }) => reply(status, mime, FILE_RULES, range, data),
+        Err(e) => reply(400, "application/json", FILE_RULES, None, serde_json::json!({ "error": e }).to_string().into_bytes()),
+    }
+}
+fn query(req: &Request<Vec<u8>>, key: &str) -> u64 {
+    req.uri().query().unwrap_or("").split('&').filter_map(|p| p.split_once('=')).find(|p| p.0 == key).and_then(|p| p.1.parse().ok()).unwrap_or(0)
+}
+
+fn round_corners(window: &Window) {
+    use windows::Win32::{Foundation::HWND, Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute}};
+    let round = DWMWCP_ROUND;
+    unsafe { let _ = DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, size_of_val(&round) as u32); }
+}
+fn window_command(window: &Window, command: &str) {
+    let edge = match command {
+        "minimize" => return window.set_minimized(true),
+        "maximize" => return window.set_maximized(!window.is_maximized()),
+        "resize:n" => ResizeDirection::North, "resize:s" => ResizeDirection::South,
+        "resize:e" => ResizeDirection::East, "resize:w" => ResizeDirection::West,
+        "resize:ne" => ResizeDirection::NorthEast, "resize:nw" => ResizeDirection::NorthWest,
+        "resize:se" => ResizeDirection::SouthEast, "resize:sw" => ResizeDirection::SouthWest,
+        _ => return,
+    };
+    let _ = window.drag_resize_window(edge);
+}
+
+/// The app was called File Swipe before. Moves that folder over, so added folders are kept.
+fn data_folder(base: std::path::PathBuf) -> std::path::PathBuf {
+    let (old, new) = (base.join("FileSwipe"), base.join("Tinderust"));
+    // The move fails while the old app is open. Use the old folder until the next start then.
+    if !new.exists() && old.is_dir() && std::fs::rename(&old, &new).is_err() { return old; }
+    new
+}
+
+fn run() -> Result<(), String> {
+    let data_dir = data_folder(shell::known_folder(&FOLDERID_LocalAppData).ok_or("No local app data folder.")?);
+    std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+    let events = EventLoopBuilder::<String>::with_user_event().build();
+    let commands = events.create_proxy();
+    let window = WindowBuilder::new().with_title("Tinderust").with_inner_size(LogicalSize::new(1280.0, 840.0))
+        .with_min_inner_size(LogicalSize::new(720.0, 560.0)).with_window_icon(Icon::from_resource(1, None).ok())
+        .with_decorations(false).with_undecorated_shadow(true)
+        .build(&events).map_err(|e| e.to_string())?;
+    round_corners(&window);
+    let mut app = App::new(&data_dir);
+    app.owner = window.hwnd() as isize;
+    let app = Arc::new(app);
+    // Deletes run one at a time. Thumbnails and the folder window never hold them up.
+    let (deletes, dialogs, thumbs) = (shell::Pool::new(1), shell::Pool::new(1), shell::Pool::new(4));
+
+    let mut context = WebContext::new(Some(data_dir.join("WebView2")));
+    let _webview = WebViewBuilder::new_with_web_context(&mut context)
+        .with_asynchronous_custom_protocol("swipe".into(), move |_, req, responder| {
+            let app = app.clone();
+            let path = req.uri().path().to_string();
+            if req.method() == "POST" {
+                let Some(name) = path.strip_prefix("/api/").map(str::to_string) else { return responder.respond(finish(Err("Not found".into()))) };
+                let body = serde_json::from_slice(req.body()).unwrap_or_default();
+                let pool = match name.as_str() { "delete" | "undo" => &deletes, "pick" => &dialogs, _ => &thumbs };
+                return pool.run(move || responder.respond(finish(app.call(&name, &body))));
+            }
+            let (sid, id) = (query(&req, "sid"), query(&req, "id"));
+            match path.as_str() {
+                "/" => responder.respond(reply(200, "text/html; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/index.html").as_slice())),
+                "/app.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/app.js").as_slice())),
+                "/style.css" => responder.respond(reply(200, "text/css; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/style.css").as_slice())),
+                "/inter.woff2" => responder.respond(reply(200, "font/woff2", FILE_RULES, None, include_bytes!("../assets/inter.woff2").as_slice())),
+                "/inter-ext.woff2" => responder.respond(reply(200, "font/woff2", FILE_RULES, None, include_bytes!("../assets/inter-ext.woff2").as_slice())),
+                "/thumb" => { let px = query(&req, "px") as i32; thumbs.run(move || responder.respond(finish(app.thumb(sid, id, px)))) }
+                "/page" => drop(std::thread::spawn(move || responder.respond(finish(app.page(sid, id))))),
+                "/raw" => {
+                    let range = req.headers().get("range").and_then(|r| r.to_str().ok()).map(str::to_string);
+                    drop(std::thread::spawn(move || responder.respond(finish(app.raw(sid, id, range.as_deref())))))
+                }
+                _ => responder.respond(finish(Err("Not found".into()))),
+            }
+        })
+        // The page draws its own title bar, so it asks for window actions here.
+        .with_ipc_handler(move |req| { let _ = commands.send_event(req.body().clone()); })
+        .with_background_color((13, 14, 19, 255))
+        .with_navigation_handler(|url| url == HOME)
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_autoplay(true)
+        .with_devtools(cfg!(debug_assertions))
+        .with_url(HOME)
+        .build(&window)
+        .map_err(|e| format!("Microsoft Edge WebView2 could not start. It comes with Windows 11 and can be reinstalled from Microsoft.\n\n{e}"))?;
+
+    events.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+        let _keep = &_webview;
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
+                let _ = _webview.evaluate_script(&format!("document.documentElement.classList.toggle('maximized', {})", window.is_maximized()));
+            }
+            Event::UserEvent(command) if command == "close" => *flow = ControlFlow::Exit,
+            Event::UserEvent(command) => window_command(&window, &command),
+            _ => {}
+        }
+    })
+}
+fn main() {
+    if let Err(e) = run() {
+        unsafe { MessageBoxW(None, &HSTRING::from(e), w!("Tinderust"), MB_ICONERROR); }
+    }
+}

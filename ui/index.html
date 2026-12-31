@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tinderust</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<aside>
+  <div class="brand"><svg data-icon="cards"></svg><strong>Tinderust</strong></div>
+  <nav aria-label="Folders">
+    <h2>Folders</h2>
+    <div id="places"></div>
+    <h2>Added by you <button id="add" class="mini" title="Choose a folder" aria-label="Choose a folder"><svg data-icon="plus"></svg></button></h2>
+    <div id="added"></div>
+    <h2>Practice</h2>
+    <div id="practice"></div>
+  </nav>
+  <section class="tally" aria-label="This session">
+    <h2>Moved to Recycle Bin</h2>
+    <p class="total" id="freed"></p>
+    <div class="track"><i id="sorted"></i></div>
+    <p class="split"><span id="tally-deleted"></span><span id="tally-kept"></span></p>
+  </section>
+</aside>
+
+<main>
+  <div class="toolbar">
+    <button id="pick" class="primary"><svg data-icon="plus"></svg>Choose folder</button>
+    <button id="undo" class="tool" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg data-icon="undo"></svg></button>
+    <button id="reveal" class="tool" title="Show in folder" aria-label="Show in folder" disabled><svg data-icon="external"></svg></button>
+    <button id="review" class="tool" title="Review deleted files" aria-label="Review deleted files" disabled><svg data-icon="trash"></svg></button>
+    <div class="handle"></div>
+    <label class="order"><span>Show first</span>
+      <select id="order">
+        <option value="new" selected>Newest files</option>
+        <option value="old">Oldest files</option>
+        <option value="size">Biggest files</option>
+      </select>
+      <svg data-icon="down"></svg>
+    </label>
+    <div class="window">
+      <button data-window="minimize" aria-label="Minimize"><svg data-icon="minus"></svg></button>
+      <button data-window="maximize" aria-label="Maximize"><svg data-icon="square"></svg></button>
+      <button data-window="close" aria-label="Close" class="close"><svg data-icon="x"></svg></button>
+    </div>
+  </div>
+
+  <section id="welcome">
+    <svg data-icon="cards"></svg>
+    <h1>Pick a folder to clean out</h1>
+    <p>Folders are on the left. Swipe left to delete a file, right to keep it. Deleted files go to the Recycle Bin.</p>
+  </section>
+
+  <section id="deck" hidden>
+    <div class="heading">
+      <div class="where"><h1 id="folder-name"></h1><p id="left"></p></div>
+      <div id="kinds" role="group" aria-label="File types"></div>
+    </div>
+    <div id="stage">
+      <div class="tint bin"></div><div class="tint keep"></div>
+      <button id="delete" class="choice bin"><span><svg data-icon="trash"></svg></span>Delete<kbd>←</kbd></button>
+      <div id="stack"></div>
+      <button id="keep" class="choice keep"><span><svg data-icon="check"></svg></span>Keep<kbd>→</kbd></button>
+    </div>
+    <div id="next" aria-label="Up next"></div>
+  </section>
+
+  <section id="done" hidden>
+    <div class="heading"><div class="where"><h1 id="done-title"></h1><p id="done-text"></p></div>
+      <button id="resume" class="primary">Back to the files</button></div>
+    <ul id="deleted"></ul>
+  </section>
+</main>
+
+<div id="toast" role="status"></div>
+<div id="edges"></div>
+<script src="/app.js"></script>
+</body>
+</html>

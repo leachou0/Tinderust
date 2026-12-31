@@ -20,10 +20,11 @@
 ## Features
 
 - **Swipe, click or use the arrow keys.** Drag slowly or flick. Flick back to cancel.
-- **See the file before you decide.** Photos, videos, sounds, PDFs and text files open right on the card.
+- **See the file before you decide.** Photos, videos, sounds, PDFs and text files open right on the card. Videos and sounds have a volume slider.
 - **Nothing is gone for good.** Deleted files go to the Recycle Bin, and Ctrl+Z puts them back.
 - **Important folders are blocked.** Windows, installed apps, code projects and more cannot be opened. See [Safety](#safety).
 - **Your folders on the left.** Downloads, Pictures, Videos, Music, Desktop and Documents, plus any you add.
+- **Look ahead.** The strip at the bottom holds every file that is left, always in order. Scroll it with the mouse wheel, click a file to continue from there, or drag the line above it to make it bigger.
 - **Sort and filter.** Newest, oldest or biggest first. Show only photos, videos, sounds or documents.
 - **Themes.** Light, dark or the same as Windows, with six accent colors or your own.
 - **Practice mode.** Try the app on Demo files first. Turn it off in Settings when you no longer need it.

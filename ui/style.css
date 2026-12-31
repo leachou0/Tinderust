@@ -126,7 +126,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 kbd { font: inherit; font-size: 12px; line-height: 20px; min-width: 26px; text-align: center; color: var(--soft); border: 1px solid var(--line); border-radius: 5px; background: var(--chip); }
 #stack { position: relative; z-index: 2; width: 100%; height: 100%; }
 #stack::before { content: ""; position: absolute; inset: 12px 14px -8px; border-radius: 14px; background: var(--raised); border: 1px solid var(--line); opacity: .7; }
-.card { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; touch-action: none; cursor: grab; }
+.card { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--raised); border: 1px solid var(--edge); border-radius: 14px; overflow: hidden; touch-action: none; cursor: grab; container-type: inline-size; }
+@container (max-width: 440px) { .time { display: none; } .volume { width: 60px; } }
 .card:active { cursor: grabbing; }
 .card.leaving { pointer-events: none; z-index: 3; }
 .stamp { position: absolute; z-index: 4; top: 16px; padding: 5px 14px; border-radius: 8px; font-size: 20px; font-weight: 700; pointer-events: none; opacity: 0; }
@@ -144,18 +145,31 @@ kbd { font: inherit; font-size: 12px; line-height: 20px; min-width: 26px; text-a
 .seek { flex: 1; height: 32px; display: grid; align-items: center; cursor: pointer; touch-action: none; }
 .seek .track { margin: 0; }
 .seek .track i { transition: none; }
+.volume { appearance: none; width: 84px; height: 32px; margin: 0 0 0 -4px; background: none; cursor: pointer; touch-action: none; }
+.volume::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent) calc(6px + (100% - 12px) * var(--full)), rgb(var(--ink) / .1) 0); }
+.volume::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: var(--text); }
+.volume:focus-visible { outline-offset: -4px; border-radius: 8px; }
 .time { font-size: 12.5px; font-variant-numeric: tabular-nums; color: var(--soft); white-space: nowrap; }
 .about { padding: 11px 16px 14px; }
 .about h3 { font-size: 16px; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .about p { display: flex; flex-wrap: wrap; gap: 0 16px; margin-top: 2px; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
 
-/* Up next: thumbnail and name of the coming files */
-#next { position: relative; z-index: 1; flex: none; display: flex; justify-content: center; gap: 8px; height: 116px; padding: 8px 12px; border-top: 1px solid var(--hair); overflow: hidden; }
-#next button { flex: 0 0 112px; min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 5px; border-radius: 9px; text-align: left; }
-#next img { flex: none; width: 100%; height: 56px; object-fit: cover; border-radius: 5px; background: var(--chip); outline: 1px solid rgb(var(--ink) / .1); outline-offset: -1px; }
+/* Thumbnail and name of every file left, with the one on the card marked */
+#next { --before: 0px; --after: 0px; position: relative; z-index: 1; flex: none; height: 115px; padding: 8px 12px; overflow: auto hidden; scrollbar-width: none; mask: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
+#rail { position: relative; height: 100%; margin: 0 auto; }
+/* The line above it. The part you can grab is larger than the line. */
+#divider { position: relative; z-index: 4; flex: none; height: 1px; background: var(--hair); cursor: row-resize; touch-action: none; transition: background-color 120ms ease; }
+#divider::before { content: ""; position: absolute; inset: -7px 0; }
+#divider::after { content: ""; position: absolute; left: calc(50% - 18px); top: -1px; width: 36px; height: 3px; border-radius: 2px; background: var(--wave); transition: background-color 120ms ease; }
+#divider:active, #divider:active::after { background: var(--accent); }
+#next button { position: absolute; top: 0; bottom: 0; display: flex; flex-direction: column; gap: 5px; padding: 5px; border-radius: 9px; text-align: left; }
+#next [aria-current=true] { background: var(--picked); }
+#next [aria-current=true] span { color: var(--text); }
+#next img { flex: 1; min-height: 0; width: 100%; object-fit: cover; border-radius: 5px; background: var(--chip); outline: 1px solid rgb(var(--ink) / .1); outline-offset: -1px; }
+#next img:not([src]) { clip-path: inset(2px round 4px); } /* cuts off the frame browsers draw while there is no picture */
 #next img.sheet { object-position: top; }
 #next img.icon { object-fit: contain; padding: 9px; outline: 0; }
-#next span { font-size: 11.5px; line-height: 1.25; color: var(--nav); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+#next span { flex: none; height: 2.5em; font-size: 11.5px; line-height: 1.25; color: var(--nav); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 
 #done .heading { padding-block: 16px; }
 #deleted { list-style: none; padding: 0 20px 20px; overflow: auto; }
@@ -164,7 +178,7 @@ kbd { font: inherit; font-size: 12px; line-height: 20px; min-width: 26px; text-a
 #deleted b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #deleted small { font-size: 12.5px; color: var(--soft); }
 .plain { height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip); font-weight: 500; white-space: nowrap; }
-#toast { position: fixed; z-index: 9; bottom: 136px; left: calc(50% + 126px); translate: -50% 0; width: max-content; max-width: min(520px, 100vw - 300px); padding: 10px 14px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--raised)); background: color-mix(in srgb, var(--accent) 10%, var(--raised)); overflow-wrap: anywhere; }
+#toast { position: fixed; z-index: 9; bottom: calc(var(--strip, 115px) + 21px); left: calc(50% + 126px); translate: -50% 0; width: max-content; max-width: min(520px, 100vw - 300px); padding: 10px 14px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--raised)); background: color-mix(in srgb, var(--accent) 10%, var(--raised)); overflow-wrap: anywhere; }
 #toast:empty { display: none; }
 
 .primary, .tool, .plain, .mini, .box label { transition: scale 150ms var(--ease-out), background-color 120ms ease; }
@@ -180,7 +194,9 @@ kbd { font: inherit; font-size: 12px; line-height: 20px; min-width: 26px; text-a
   .folder:hover .forget { opacity: 1; }
   .folder:hover .forget:not(:hover) { color: var(--nav); }
   #kinds button:not([aria-pressed=true]):hover { color: var(--text); }
-  #next button:hover { background: var(--chip); }
+  #next button:not([aria-current=true]):hover { background: var(--chip); }
+  #divider:hover { background: var(--edge); }
+  #divider:hover::after { background: var(--accent); }
   #order:hover { background: var(--line); }
   .plain:hover { background: var(--line); }
   .choice.bin:hover span { background: color-mix(in srgb, var(--red) 22%, transparent); }
@@ -260,5 +276,5 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
   #kinds button { padding: 0 8px; }
   #toast { left: calc(50% + 104px); }
 }
-@media (max-height: 640px) { #next { display: none; } #toast { bottom: 20px; } }
+@media (max-height: 640px) { #next, #divider { display: none; } #toast { bottom: 20px; } }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; } }

@@ -53,9 +53,11 @@ const count = (n) => `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'}`;
 
 const KINDS = { all: 'All', image: 'Photos', video: 'Videos', audio: 'Sounds', document: 'Documents', other: 'Other' };
 const group = (file) => (file.kind === 'pdf' || file.kind === 'text' ? 'document' : file.kind);
-const SORTS = { size: (a, b) => b.size - a.size, old: (a, b) => a.mtime - b.mtime, new: (a, b) => b.mtime - a.mtime };
+// Equal files fall back to their id, so the order is always the same.
+const SORTS = { size: (a, b) => b.size - a.size || a.id - b.id, old: (a, b) => a.mtime - b.mtime || a.id - b.id, new: (a, b) => b.mtime - a.mtime || a.id - b.id };
 
-// Each folder keeps its own place: { sid, name, path, files, queue, history, filter }.
+// Each folder keeps its own place: { sid, name, path, files, queue, history, filter, at }.
+// The queue always stays in the chosen order. Only `at`, the file on the card, moves through it.
 // Switching folders and coming back loses nothing, and undo still works.
 const opened = new Map(); // path -> folder state
 let session = null;       // folder on screen
@@ -63,13 +65,24 @@ let places = [];          // standard folders for the left column
 let demoPath = null;
 let added = JSON.parse(localStorage.getItem('added') || '[]');
 let locked = false;       // true while an undo is running
-let soundOn = false;      // videos start silent until the user turns sound on
+const silent = { video: true, audio: false }; // videos start silent until the user turns sound on
+const prefs = { practice: true, volume: 1, strip: 115 }; // volume 0 to 1, strip height in pixels
+try {
+  const saved = JSON.parse(localStorage.getItem('prefs')) ?? {};
+  for (const name in prefs) if (typeof saved[name] === typeof prefs[name]) prefs[name] = saved[name];
+  prefs.volume = Math.min(1, Math.max(0.01, prefs.volume));
+} catch {}
+const savePrefs = () => localStorage.setItem('prefs', JSON.stringify(prefs));
 let player = null;        // { media, toggle(), seekBy(), mute() } for the current card
 let toastTimer;
 const EASE = 'cubic-bezier(.23, 1, .32, 1)';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 const queued = () => (session ? session.queue.filter((f) => session.filter === 'all' || group(f) === session.filter) : []);
+/** The file on the card: where the user is in the line, or its start. */
+const current = (line = queued()) => (line.includes(session?.at) ? session.at : line[0]);
+/** Puts a file back at its own place in the order. */
+const rejoin = (state, file) => { state.queue = [...state.queue, file].sort(SORTS[$('order').value]); };
 const url = (path, file, extra = {}) => `/${path}?${new URLSearchParams({ sid: session.sid, id: file.id, ...extra })}`;
 function toast(text) {
   clearTimeout(toastTimer);
@@ -216,7 +229,7 @@ function setOrder(value) {
   menu.hidePopover();
   $('order').blur(); // so the arrow keys go back to swiping
   if (!changed) return;
-  for (const s of opened.values()) s.queue.sort(SORTS[value]);
+  for (const s of opened.values()) { s.queue.sort(SORTS[value]); s.at = null; }
   if (!$('deck').hidden) render();
 }
 // A press on the button first closes an open menu by itself. Remember that, so the click does not open it again.
@@ -264,20 +277,31 @@ function fillPreview(card, view, file) {
 }
 function addPlayer(card, view, file) {
   const video = file.kind === 'video';
-  const media = el(file.kind, { src: url('raw', file), preload: 'metadata', playsInline: true, loop: video, muted: video && !soundOn });
+  const media = el(file.kind, { src: url('raw', file), preload: 'metadata', playsInline: true, loop: video });
   const play = el('button', { title: 'Play or pause (Space)' }, icon('play'));
   play.setAttribute('aria-label', 'Play');
   const bar = el('i');
   const seek = el('div', { className: 'seek', title: 'Up and Down arrow keys skip 5 seconds' }, el('div', { className: 'track' }, bar));
   const time = el('span', { className: 'time', textContent: '0:00' });
   const sound = el('button', { title: 'Sound (M)' });
-  const row = el('div', { className: 'player' }, play, seek, time);
-  if (video) row.append(sound);
+  const volume = el('input', { type: 'range', className: 'volume', min: 0, max: 100, title: 'Volume' });
+  volume.setAttribute('aria-label', 'Volume');
+  const row = el('div', { className: 'player' }, play, seek, time, sound, volume);
   view.append(media);
   view.after(row);
 
   let wave = null;
-  const label = () => { sound.replaceChildren(icon(media.muted ? 'muted' : 'sound')); sound.setAttribute('aria-label', media.muted ? 'Unmute' : 'Mute'); };
+  /** Applies the shared volume and shows it. Muted reads as zero, and the volume from before comes back. */
+  const label = () => {
+    const off = silent[file.kind];
+    media.muted = off;
+    media.volume = prefs.volume ** 2; // the ear hears this as even steps
+    sound.replaceChildren(icon(off ? 'muted' : 'sound'));
+    sound.setAttribute('aria-label', off ? 'Unmute' : 'Mute');
+    volume.value = off ? 0 : prefs.volume * 100;
+    volume.style.setProperty('--full', volume.value / 100);
+    volume.setAttribute('aria-valuetext', off ? 'Muted' : `${volume.value}%`);
+  };
   const face = (name, text) => { play.replaceChildren(icon(name)); play.setAttribute('aria-label', text); };
   const progress = () => {
     const at = media.duration ? media.currentTime / media.duration : 0;
@@ -302,9 +326,17 @@ function addPlayer(card, view, file) {
   seek.onpointerdown = (e) => { e.stopPropagation(); seek.setPointerCapture(e.pointerId); jump(e); };
   seek.onpointermove = (e) => { if (seek.hasPointerCapture(e.pointerId)) jump(e); };
   play.onclick = () => (media.paused ? media.play().catch(() => {}) : media.pause());
-  sound.onclick = () => { media.muted = !media.muted; soundOn = !media.muted; label(); };
+  sound.onclick = () => { silent[file.kind] = !silent[file.kind]; label(); };
+  volume.oninput = () => {
+    silent[file.kind] = volume.value === '0';
+    if (volume.value !== '0') prefs.volume = volume.value / 100;
+    label();
+  };
+  volume.onchange = savePrefs;
+  volume.onpointerup = () => volume.blur(); // so the arrow keys go back to swiping
+  volume.onkeydown = (e) => { if (/^(Arrow|Page|Home|End)/.test(e.key)) e.stopPropagation(); }; // here they set the volume
   label();
-  player = { media, draw: progress, toggle: play.onclick, mute: video ? sound.onclick : () => {}, seekBy: (s) => (media.currentTime = Math.max(0, Math.min(media.duration || 0, media.currentTime + s))) };
+  player = { media, draw: progress, toggle: play.onclick, mute: sound.onclick, seekBy: (s) => (media.currentTime = Math.max(0, Math.min(media.duration || 0, media.currentTime + s))) };
   if (video) media.play().catch(() => {});
   else if (file.size < 60e6) loadWave(view, file).then((w) => { wave = w; if (w) progress(); });
 }
@@ -379,22 +411,129 @@ function tile(file) {
   const owner = session;
   const button = el('button', { title: `Jump to ${file.name}`, onclick: () => {
     if (locked || session !== owner) return;
-    session.queue = [file, ...session.queue.filter((f) => f !== file)];
+    session.at = file;
     button.blur();
     render();
   } }, img, el('span', { textContent: file.name }));
-  const small = () => fetch(url('thumb', file, { px: 192 }));
-  // Windows often has only an app icon for a PDF, so draw its first page instead.
-  (file.kind === 'pdf' ? fetch(url('page', file, { px: 320 })).then((r) => (r.ok ? r : small())) : small()).then(async (r) => {
-    if (!r.ok) return;
-    if (file.kind === 'pdf') img.className = 'sheet';
-    if (r.status === 203) img.className = 'icon';
-    img.src = URL.createObjectURL(await r.blob());
-    img.onload = () => URL.revokeObjectURL(img.src);
-  }).catch(() => {});
-  if (tiles.size > 400) tiles.clear();
+  let sharp = 0; // size of the picture asked for so far
+  /** Loads the thumbnail, or a sharper one when the strip has grown. */
+  button.load = async (px) => {
+    if (px <= sharp || session !== owner) return;
+    sharp = px;
+    const small = () => fetch(url('thumb', file, { px }));
+    try {
+      // Windows often has only an app icon for a PDF, so draw its first page instead.
+      let r = file.kind === 'pdf' ? await fetch(url('page', file, { px: Math.max(px, 320) })) : await small();
+      if (!r.ok && file.kind === 'pdf') r = await small();
+      if (!r.ok) return;
+      const src = URL.createObjectURL(await r.blob());
+      if (px !== sharp) return URL.revokeObjectURL(src);
+      img.className = r.status === 203 ? 'icon' : file.kind === 'pdf' ? 'sheet' : '';
+      img.onload = () => URL.revokeObjectURL(src);
+      img.src = src;
+    } catch {}
+  };
+  if (tiles.size > 400) for (const [key, node] of tiles) if (!node.isConnected) { tiles.delete(key); if (tiles.size <= 300) break; }
   tiles.set(file, button);
   return button;
+}
+
+// ---- Up next ----
+// Holds every file that is left, in order, with the one on the card marked. But only the tiles in view exist, so a folder with thousands of files stays quick.
+const strip = $('next'), rail = $('rail'), divider = $('divider');
+const STRIP = { usual: 115, least: 88, card: 280 }; // pixels; card is what always stays free for the file on top
+const GAP = 8;
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+let ahead = [], pitch = 0, loading;
+function drawStrip(moving = false) {
+  const from = Math.max(0, Math.floor(strip.scrollLeft / pitch) - 2), to = Math.ceil((strip.scrollLeft + strip.clientWidth) / pitch) + 2;
+  const nodes = ahead.slice(from, to).map((file, i) => {
+    const node = tile(file);
+    node.style.width = `${pitch - GAP}px`;
+    node.style.left = `${(from + i) * pitch}px`;
+    node.setAttribute('aria-current', String(file === session.at));
+    return node;
+  });
+  // Only touch what changed, so a tile keeps its focus and hover while the strip moves.
+  const keep = new Set(nodes);
+  for (const node of [...rail.children]) if (!keep.has(node)) node.remove();
+  nodes.forEach((node, i) => { if (rail.children[i] !== node) rail.insertBefore(node, rail.children[i] ?? null); });
+  strip.style.setProperty('--before', `${Math.min(28, strip.scrollLeft)}px`);
+  strip.style.setProperty('--after', `${clamp(strip.scrollWidth - strip.clientWidth - strip.scrollLeft, 0, 28)}px`);
+  const load = () => { for (const node of rail.children) node.load((pitch - GAP) * devicePixelRatio > 240 ? 640 : 192); };
+  // Tiles that only fly past do not ask Windows for a thumbnail.
+  clearTimeout(loading);
+  if (moving) loading = setTimeout(load, 90); else load();
+}
+const stripRoom = () => Math.max(STRIP.least, $('deck').clientHeight - document.querySelector('#deck .heading').offsetHeight - STRIP.card);
+const stripHeight = () => Math.round(clamp(prefs.strip, STRIP.least, stripRoom()));
+/** Gives the strip its height. Tiles grow with it. */
+function sizeStrip(moving = false) {
+  const tall = stripHeight(), before = pitch;
+  strip.style.height = `${tall}px`;
+  pitch = Math.round(112 + (tall - STRIP.usual) * 1.3) + GAP;
+  rail.style.width = `${Math.max(0, ahead.length * pitch - GAP)}px`;
+  if (before && before !== pitch) { aim = null; strip.scrollLeft *= pitch / before; }
+  $('toast').style.setProperty('--strip', `${tall}px`);
+  for (const t of tints) t.style.bottom = `${-tall - 24}px`;
+  divider.setAttribute('aria-valuemin', STRIP.least);
+  divider.setAttribute('aria-valuemax', Math.round(stripRoom()));
+  divider.setAttribute('aria-valuenow', tall);
+  drawStrip(moving);
+  player?.draw();
+}
+// The wheel moves the strip sideways. It eases toward the target, and more turns just move the target.
+let aim = null, gliding = false;
+strip.onwheel = (e) => {
+  if (e.ctrlKey || e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { aim = null; return; } // already sideways
+  e.preventDefault();
+  const step = e.deltaMode ? Math.sign(e.deltaY) * 100 : e.deltaY;
+  const speed = Math.abs(step) >= 100 ? (pitch * 2) / 100 : 1; // a wheel notch is two files, a touchpad is exact
+  slide((aim ?? strip.scrollLeft) + step * speed);
+};
+function slide(to) {
+  aim = clamp(to, 0, strip.scrollWidth - strip.clientWidth);
+  if (calm.matches) { strip.scrollLeft = aim; aim = null; return; }
+  if (gliding) return;
+  gliding = true;
+  let at = strip.scrollLeft, then = performance.now();
+  requestAnimationFrame(function glide(now) {
+    if (aim === null) { gliding = false; return; }
+    at += (aim - at) * (1 - Math.exp(-Math.max(0, now - then) / 70));
+    then = now;
+    const done = Math.abs(aim - at) < 0.5;
+    strip.scrollLeft = done ? aim : at;
+    if (done) { aim = null; gliding = false; } else requestAnimationFrame(glide);
+  });
+};
+strip.onscroll = () => drawStrip(true);
+function setStrip(tall, moving) { prefs.strip = clamp(tall, STRIP.least, stripRoom()); sizeStrip(moving); }
+let pull = null; // { id, y, tall } while the line is held
+divider.onpointerdown = (e) => {
+  if (e.button || !e.isPrimary) return;
+  e.preventDefault(); // no focus, so the arrow keys keep working on the file
+  pull = { id: e.pointerId, y: e.clientY, tall: stripHeight() };
+  divider.setPointerCapture(e.pointerId);
+};
+divider.onpointermove = (e) => { if (e.pointerId === pull?.id && e.clientY !== pull.y) setStrip(pull.tall + pull.y - e.clientY, true); };
+divider.onpointerup = divider.onpointercancel = divider.onlostpointercapture = (e) => { if (e.pointerId === pull?.id) { pull = null; savePrefs(); } };
+divider.ondblclick = () => { setStrip(STRIP.usual); savePrefs(); };
+divider.onkeydown = (e) => {
+  const to = { ArrowUp: stripHeight() + 16, ArrowDown: stripHeight() - 16, Home: STRIP.least, End: stripRoom() }[e.key];
+  if (to === undefined) return;
+  e.preventDefault(); e.stopPropagation();
+  setStrip(to); savePrefs();
+};
+let stripOf = null, mark = null, spot = -1; // what the strip was last drawn for: list, file on the card, its place
+/** Draws the line of files. The file on the card goes to the left end, so what follows it is in view. */
+function drawAhead(line) {
+  ahead = line;
+  sizeStrip();
+  const now = [session.path, session.filter, $('order').value].join('|');
+  const at = line.indexOf(session.at), to = at ? at * pitch - 40 : 0; // 40 leaves a glimpse of the file before
+  if (now !== stripOf) { aim = null; strip.scrollLeft = to; drawStrip(); }
+  else if (session.at !== mark || at !== spot) slide(to);
+  stripOf = now; mark = session.at; spot = at;
 }
 function drawBars(line) {
   $('left').textContent = `${count(line.length)} left, ${size(sum(line))}`;
@@ -406,8 +545,7 @@ function drawBars(line) {
     button.setAttribute('aria-pressed', String(session.filter === k));
     return button;
   }));
-  const room = Math.max(2, Math.floor(($('next').clientWidth - 24) / 120));
-  $('next').replaceChildren(...line.slice(1, room + 1).map(tile));
+  drawAhead(line);
   drawColumn();
 }
 function render() {
@@ -420,12 +558,13 @@ function render() {
   if (!line.length) return review();
   show('deck');
   setPull(0);
-  const current = topCard();
-  if (current?.dataset.id !== String(line[0].id)) {
+  const file = session.at = current(line), card = topCard();
+  if (card?.dataset.id !== String(file.id)) {
     stopPlayer();
-    current?.remove();
-    $('stack').prepend(makeCard(line[0]));
-    if (line[1]?.kind === 'image' && line[1].direct) new Image().src = url('raw', line[1]);
+    card?.remove();
+    $('stack').prepend(makeCard(file));
+    const next = line[line.indexOf(file) + 1];
+    if (next?.kind === 'image' && next.direct) new Image().src = url('raw', next);
   }
   drawBars(line);
 }
@@ -437,7 +576,7 @@ function enableDrag(card) {
   let grab = null; // { id, x: pointer minus card offset, at, v, t }
   const threshold = () => Math.min(140, $('stack').clientWidth * 0.28);
   card.onpointerdown = (e) => {
-    if (grab || e.button || !e.isPrimary || e.target.closest('button') || locked) return;
+    if (grab || e.button || !e.isPrimary || e.target.closest('button, input') || locked) return;
     // The card may still be gliding back. Pick it up from where it is on screen.
     const offset = new DOMMatrix(getComputedStyle(card).transform).m41;
     for (const a of card.getAnimations()) a.cancel();
@@ -489,9 +628,10 @@ function throwCard(action, speed) {
 }
 function decide(action, speed = 0) {
   if (locked || $('deck').hidden) return;
-  const file = queued()[0];
+  const line = queued(), file = current(line);
   if (!file) return;
   const home = session;
+  home.at = line[line.indexOf(file) + 1] ?? null; // after the last file, back to any that were skipped
   home.queue = home.queue.filter((f) => f !== file);
   const entry = { file, action, home, sid: home.sid };
   home.history.push(entry);
@@ -500,7 +640,7 @@ function decide(action, speed = 0) {
     entry.request = call('delete', { sid: entry.sid, id: file.id }).then(() => true, (e) => {
       home.history = home.history.filter((h) => h !== entry);
       toast(`${file.name} was not deleted. ${e.message}`);
-      if (home.sid === entry.sid) home.queue.push(file); // To the back, never under the user's pointer.
+      if (home.sid === entry.sid) rejoin(home, file);
       if (session === home && !$('deck').hidden) drawBars(queued());
       else if (!$('done').hidden) review(); else drawColumn();
       return false;
@@ -526,7 +666,8 @@ async function undo() {
   locked = false;
   if (!restored) return drawColumn();
   if (entry.sid === session.sid) {
-    session.queue.unshift(entry.file);
+    rejoin(session, entry.file);
+    session.at = entry.file;
     if (session.filter !== 'all' && session.filter !== group(entry.file)) session.filter = 'all';
     render();
   } else go(session.path); // The folder was scanned again since. Scan once more so the file shows up.
@@ -550,8 +691,8 @@ function review() {
       button.disabled = true;
       try {
         if (await putBack(entry)) {
-          // The file is in its folder again, so it waits at the end of that folder's queue.
-          if (entry.sid === entry.home.sid && !entry.home.queue.includes(entry.file)) entry.home.queue.push(entry.file);
+          // The file is in its folder again, so it goes back to its place in the line.
+          if (entry.sid === entry.home.sid && !entry.home.queue.includes(entry.file)) rejoin(entry.home, entry.file);
           if (!$('deck').hidden) return drawBars(queued());
         }
         if (!$('done').hidden) review(); else drawColumn();
@@ -568,7 +709,7 @@ $('keep').onclick = () => decide('keep');
 $('undo').onclick = undo;
 $('review').onclick = () => { if (!locked) review(); };
 $('resume').onclick = render;
-$('reveal').onclick = () => { const f = queued()[0]; if (f) call('reveal', { sid: session.sid, id: f.id }).catch((e) => toast(e.message)); };
+$('reveal').onclick = () => { const f = current(); if (f) call('reveal', { sid: session.sid, id: f.id }).catch((e) => toast(e.message)); };
 
 // ---- Settings ----
 const settings = $('settings');
@@ -596,11 +737,9 @@ function setLook(change, fade = true) {
   if (fade && !calm.matches) document.startViewTransition(paintLook); else paintLook();
 }
 systemDark.onchange = () => { if (look.mode === 'system') setLook({}); };
-const prefs = { practice: true };
-try { if (JSON.parse(localStorage.getItem('prefs')).practice === false) prefs.practice = false; } catch {}
 function showPractice() { $('practice-title').hidden = $('practice').hidden = !prefs.practice; drawColumn(); }
 $('show-practice').checked = prefs.practice;
-$('show-practice').onchange = (e) => { prefs.practice = e.target.checked; localStorage.setItem('prefs', JSON.stringify(prefs)); showPractice(); };
+$('show-practice').onchange = (e) => { prefs.practice = e.target.checked; savePrefs(); showPractice(); };
 const miniApp = (theme) => { const node = el('div', { className: 'mini-app' }, el('div'), el('div')); node.dataset.theme = theme; return node; };
 for (const [mode, label, ...themes] of [['light', 'Light', 'light'], ['dark', 'Dark', 'dark'], ['system', 'Same as Windows', 'light', 'dark']]) {
   $('modes').append(el('label', {}, el('input', { type: 'radio', name: 'mode', checked: look.mode === mode, onchange: () => setLook({ mode }) }), el('div', { className: 'sample' }, ...themes.map(miniApp)), el('span', { textContent: label })));

@@ -46,6 +46,18 @@ fn round_corners(window: &Window) {
     let round = DWMWCP_ROUND;
     unsafe { let _ = DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, size_of_val(&round) as u32); }
 }
+/// "#rrggbb" to its parts.
+fn color(text: &str) -> Option<(u8, u8, u8)> {
+    let hex = text.trim().strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
+    let part = |i| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some((part(0)?, part(2)?, part(4)?))
+}
+/// Windows 11 draws a thin grey line around the window. Giving it the page's own color makes it disappear.
+fn color_edge(window: &Window, (r, g, b): (u8, u8, u8)) {
+    use windows::Win32::{Foundation::{COLORREF, HWND}, Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute}};
+    let edge = COLORREF(u32::from_le_bytes([r, g, b, 0]));
+    unsafe { let _ = DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_BORDER_COLOR, &edge as *const _ as _, size_of_val(&edge) as u32); }
+}
 fn window_command(window: &Window, command: &str) {
     let edge = match command {
         "minimize" => return window.set_minimized(true),
@@ -77,6 +89,10 @@ fn run() -> Result<(), String> {
         .with_decorations(false).with_undecorated_shadow(true)
         .build(&events).map_err(|e| e.to_string())?;
     round_corners(&window);
+    // The last theme's background, so the window starts in the right color before the page is ready.
+    let shade_file = data_dir.join("background.txt");
+    let mut shade = std::fs::read_to_string(&shade_file).ok().and_then(|t| color(&t)).unwrap_or((23, 24, 27));
+    color_edge(&window, shade);
     let mut app = App::new(&data_dir);
     app.owner = window.hwnd() as isize;
     let app = Arc::new(app);
@@ -98,6 +114,7 @@ fn run() -> Result<(), String> {
             match path.as_str() {
                 "/" => responder.respond(reply(200, "text/html; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/index.html").as_slice())),
                 "/app.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/app.js").as_slice())),
+                "/theme.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/theme.js").as_slice())),
                 "/style.css" => responder.respond(reply(200, "text/css; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/style.css").as_slice())),
                 "/inter.woff2" => responder.respond(reply(200, "font/woff2", FILE_RULES, None, include_bytes!("../assets/inter.woff2").as_slice())),
                 "/inter-ext.woff2" => responder.respond(reply(200, "font/woff2", FILE_RULES, None, include_bytes!("../assets/inter-ext.woff2").as_slice())),
@@ -112,7 +129,7 @@ fn run() -> Result<(), String> {
         })
         // The page draws its own title bar, so it asks for window actions here.
         .with_ipc_handler(move |req| { let _ = commands.send_event(req.body().clone()); })
-        .with_background_color((13, 14, 19, 255))
+        .with_background_color((shade.0, shade.1, shade.2, 255))
         .with_navigation_handler(|url| url == HOME)
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_autoplay(true)
@@ -130,6 +147,13 @@ fn run() -> Result<(), String> {
                 let _ = _webview.evaluate_script(&format!("document.documentElement.classList.toggle('maximized', {})", window.is_maximized()));
             }
             Event::UserEvent(command) if command == "close" => *flow = ControlFlow::Exit,
+            Event::UserEvent(command) if command.starts_with("frame:") => {
+                let Some(new) = color(&command[6..]).filter(|c| *c != shade) else { return };
+                shade = new;
+                color_edge(&window, shade);
+                let _ = _webview.set_background_color((shade.0, shade.1, shade.2, 255));
+                let _ = std::fs::write(&shade_file, &command[6..]);
+            }
             Event::UserEvent(command) => window_command(&window, &command),
             _ => {}
         }
@@ -138,5 +162,16 @@ fn run() -> Result<(), String> {
 fn main() {
     if let Err(e) = run() {
         unsafe { MessageBoxW(None, &HSTRING::from(e), w!("Tinderust"), MB_ICONERROR); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::color;
+    #[test]
+    fn colors_are_read_and_anything_else_is_refused() {
+        assert_eq!(color("#17181b"), Some((23, 24, 27)));
+        assert_eq!(color(" #E2E3E9\n"), Some((226, 227, 233)));
+        for bad in ["", "#", "17181b", "#17181", "#17181b0", "#gggggg", "#ééé", "red"] { assert_eq!(color(bad), None, "{bad}"); }
     }
 }

@@ -25,6 +25,8 @@
 - **Important folders are blocked.** Windows, installed apps, code projects and more cannot be opened. See [Safety](#safety).
 - **Your folders on the left.** Downloads, Pictures, Videos, Music, Desktop and Documents, plus any you add.
 - **Sort and filter.** Newest, oldest or biggest first. Show only photos, videos, sounds or documents.
+- **Themes.** Light, dark or the same as Windows, with six accent colors or your own.
+- **Practice mode.** Try the app on Demo files first. Turn it off in Settings when you no longer need it.
 - **One small .exe.** About 1.6 MB, written in Rust. Nothing to install.
 
 <div align="center">
@@ -37,7 +39,7 @@
 1. Get [`Tinderust.exe`](../../releases/latest/download/Tinderust.exe) from the latest release.
 2. Open it. There is no installer.
 
-The file is not code signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**, or [build it yourself](#build-it-yourself).
+The file is not code signed, so Windows may show "Windows protected your PC". Choose **More info**, then **Run anyway**.
 
 Made for 64-bit Windows and tested on Windows 11. It needs the Microsoft WebView2 Runtime, which Windows 11 includes.
 
@@ -58,12 +60,22 @@ To try it without risk, choose **Demo files** first. They are throwaway files ma
 | <kbd>Space</kbd> | Play or pause |
 | <kbd>↑</kbd> / <kbd>↓</kbd> | Skip 5 seconds forward or back |
 | <kbd>M</kbd> | Sound on or off |
+| <kbd>Ctrl</kbd> + <kbd>,</kbd> | Settings |
 
 Holding an arrow key acts on one file only. Files inside subfolders are not shown.
 
 <div align="center">
 <img src="docs/shot-video.png" alt="A video playing on the card" width="49%">
 <img src="docs/shot-review.png" alt="The list of deleted files, each with a Put back button" width="49%">
+</div>
+
+### Settings
+
+Open **Settings** at the bottom left. Pick a theme and an accent color, or hide practice mode once you know the app.
+
+<div align="center">
+<img src="docs/shot-settings.png" alt="Settings with Light, Dark and Same as Windows themes and a row of accent colors" width="49%">
+<img src="docs/shot-light.png" alt="The light theme with a blue accent" width="49%">
 </div>
 
 ### File managers

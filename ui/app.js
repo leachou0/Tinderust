@@ -20,6 +20,10 @@ const ICONS = {
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   external: '<path d="M14 4h6v6m0-6-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 7m4 4v6m4-6v6"/>',
+  settings: '<path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.8l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.8v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  sliders: '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v1.5m0 15V21m9-9h-1.5m-15 0H3m15.4-6.4-1.1 1.1M6.7 17.3l-1.1 1.1m12.8 0-1.1-1.1M6.7 6.7 5.6 5.6"/>',
+  keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01m3.65 0h.01m3.65 0h.01m3.65 0h.01M8 14h8"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>', pause: '<path d="M8.5 6v12m7-12v12" stroke-width="3"/>',
   sound: '<path d="M11 5 6.5 9H3v6h3.5l4.5 4zM15.5 9a4 4 0 0 1 0 6m2.7-8.7a8 8 0 0 1 0 11.4"/>', muted: '<path d="M11 5 6.5 9H3v6h3.5l4.5 4zM16 9.5l5 5m0-5-5 5"/>',
 };
@@ -62,6 +66,8 @@ let locked = false;       // true while an undo is running
 let soundOn = false;      // videos start silent until the user turns sound on
 let player = null;        // { media, toggle(), seekBy(), mute() } for the current card
 let toastTimer;
+const EASE = 'cubic-bezier(.23, 1, .32, 1)';
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
 const queued = () => (session ? session.queue.filter((f) => session.filter === 'all' || group(f) === session.filter) : []);
 const url = (path, file, extra = {}) => `/${path}?${new URLSearchParams({ sid: session.sid, id: file.id, ...extra })}`;
@@ -76,11 +82,33 @@ function show(view) {
 }
 
 // ---- Left column ----
+/** The moving highlight of a list of buttons. Call the result with the chosen row, or nothing to hide it. */
+function makeFlow(list) {
+  const drop = el('div', { className: 'flow still' });
+  list.prepend(drop);
+  let last = null, at = 0;
+  return (row, name) => {
+    if (!row) { drop.classList.remove('on'); last = null; return; }
+    const top = row.offsetTop, end = [...list.children].findLast((c) => c !== drop && c.offsetHeight), tall = end.offsetTop + end.offsetHeight; // not scrollHeight: the highlight itself counts there
+    // Glide only to another choice. If the list itself changed, stay glued to the row.
+    drop.classList.toggle('still', last === null || last === name);
+    drop.classList.toggle('up', top < at);
+    if (last === null) drop.getBoundingClientRect(); // so it appears in place instead of sliding in
+    drop.style.setProperty('--tall', `${tall}px`);
+    drop.style.setProperty('--from', `${top}px`);
+    drop.style.setProperty('--to', `${tall - top - row.offsetHeight}px`);
+    drop.classList.add('on');
+    last = name; at = top;
+  };
+}
+const flow = makeFlow(document.querySelector('aside nav'));
+let heading = null; // the folder being opened, so the highlight leaves at the click and not after the scan
+const chosen = (path) => (heading ? heading.path === path : Boolean(session && path === session.path));
 function folderRow({ label, path, count: total, symbol, onclick, onforget }) {
   const state = path && opened.get(path);
   const amount = state ? state.queue.length : total;
   const button = el('button', { title: path || label, onclick }, icon(symbol), el('b', { textContent: label }), el('i', { textContent: amount === undefined ? '' : amount.toLocaleString() }));
-  button.setAttribute('aria-current', String(Boolean(session && path === session.path)));
+  button.setAttribute('aria-current', String(chosen(path)));
   const row = el('div', { className: 'folder' }, button);
   if (onforget) {
     const forget = el('button', { className: 'mini forget', title: 'Remove from this list. Files stay where they are.', onclick: onforget }, icon('x'));
@@ -93,6 +121,8 @@ function drawColumn() {
   $('places').replaceChildren(...places.map((p) => folderRow({ ...p, symbol: p.label.toLowerCase(), onclick: () => go(p.path) })));
   $('added').replaceChildren(...(added.length ? added.map((p) => folderRow({ ...p, symbol: 'folder', onclick: () => go(p.path), onforget: () => { added = added.filter((a) => a !== p); saveAdded(); } })) : [el('p', { className: 'none', textContent: 'Use + to add a folder.' })]));
   $('practice').replaceChildren(folderRow({ label: 'Demo files', path: demoPath, symbol: 'practice', onclick: () => (demoPath && session?.path !== demoPath && opened.get(demoPath)?.queue.length ? go(demoPath) : go(null, 'demo')) }));
+  const row = document.querySelector('aside nav [aria-current=true]')?.parentElement;
+  flow(row?.offsetHeight ? row : null, heading ? heading.path : session?.path);
   const all = [...opened.values()], past = all.flatMap((s) => s.history), deleted = past.filter((h) => h.action === 'delete');
   $('freed').textContent = deleted.length ? size(sum(deleted.map((h) => h.file))) : '0 MB';
   $('tally-deleted').textContent = `${deleted.length.toLocaleString()} deleted`;
@@ -109,6 +139,12 @@ async function go(path, name = 'open') {
   if (locked) return false;
   const mine = ++ticket;
   const known = path && opened.get(path);
+  heading = { path: name === 'demo' ? demoPath : path };
+  drawColumn();
+  try { return await openFolder(path, name, mine, known); }
+  finally { if (mine === ticket) { heading = null; drawColumn(); } }
+}
+async function openFolder(path, name, mine, known) {
   if (known) await Promise.all(known.history.map((h) => h.request)); // so a new scan never lists a file on its way out
   if (mine !== ticket) return false;
   if (known && known !== session && known.queue.length) { session = known; enter(); return true; }
@@ -129,8 +165,11 @@ async function go(path, name = 'open') {
     return data;
   } catch (e) { toast(e.message); return false; }
 }
+let shown = null; // folder last put on screen
 function enter() {
   setPull(0);
+  if (shown !== session && !calm.matches) $('deck').animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE });
+  shown = session;
   $('folder-name').textContent = session.name;
   $('folder-name').title = session.path;
   render();
@@ -148,10 +187,50 @@ async function choose() {
   $('pick').disabled = $('add').disabled = false;
 }
 $('pick').onclick = $('add').onclick = choose;
-$('order').onchange = () => {
-  for (const s of opened.values()) s.queue.sort(SORTS[$('order').value]);
+
+// ---- Order menu ----
+const ORDERS = { new: 'Newest files', old: 'Oldest files', size: 'Biggest files' };
+const menu = $('orders');
+for (const [value, label] of Object.entries(ORDERS)) {
+  const option = el('button', { value, tabIndex: -1, onclick: () => setOrder(value) }, el('span', { textContent: label }), icon('check'));
+  option.setAttribute('role', 'option');
+  option.onpointermove = () => { if (document.activeElement !== option) option.focus({ preventScroll: true }); };
+  option.onfocus = () => menuFlow(option, value);
+  menu.append(option);
+}
+const menuFlow = makeFlow(menu);
+const options = [...menu.querySelectorAll('button')];
+function openOrders() {
+  for (const o of options) o.setAttribute('aria-selected', String(o.value === $('order').value));
+  const box = $('order').getBoundingClientRect();
+  menu.style.top = `${box.bottom + 6}px`;
+  menu.style.right = `${innerWidth - box.right}px`;
+  menuFlow(null); // starts on the current choice instead of sliding there
+  menu.showPopover();
+  options.find((o) => o.value === $('order').value).focus();
+}
+function setOrder(value) {
+  const changed = value !== $('order').value;
+  $('order').value = value;
+  $('order-now').textContent = ORDERS[value];
+  menu.hidePopover();
   $('order').blur(); // so the arrow keys go back to swiping
+  if (!changed) return;
+  for (const s of opened.values()) s.queue.sort(SORTS[value]);
   if (!$('deck').hidden) render();
+}
+// A press on the button first closes an open menu by itself. Remember that, so the click does not open it again.
+let wasOpen = false;
+$('order').onpointerdown = () => { wasOpen = menu.matches(':popover-open'); };
+$('order').onclick = () => { if (!wasOpen) openOrders(); wasOpen = false; };
+$('order').onkeydown = (e) => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); openOrders(); } };
+menu.ontoggle = (e) => $('order').setAttribute('aria-expanded', String(e.newState === 'open'));
+menu.onkeydown = (e) => {
+  e.stopPropagation(); // keys here choose an order, not a fate
+  const at = options.indexOf(document.activeElement);
+  const to = { ArrowDown: Math.min(at + 1, options.length - 1), ArrowUp: Math.max(at - 1, 0), Home: 0, End: options.length - 1 }[e.key];
+  if (to !== undefined) { e.preventDefault(); options[to].focus(); }
+  if (e.key === 'Tab') { e.preventDefault(); menu.hidePopover(); }
 };
 
 // ---- Previews ----
@@ -225,7 +304,7 @@ function addPlayer(card, view, file) {
   play.onclick = () => (media.paused ? media.play().catch(() => {}) : media.pause());
   sound.onclick = () => { media.muted = !media.muted; soundOn = !media.muted; label(); };
   label();
-  player = { media, toggle: play.onclick, mute: video ? sound.onclick : () => {}, seekBy: (s) => (media.currentTime = Math.max(0, Math.min(media.duration || 0, media.currentTime + s))) };
+  player = { media, draw: progress, toggle: play.onclick, mute: video ? sound.onclick : () => {}, seekBy: (s) => (media.currentTime = Math.max(0, Math.min(media.duration || 0, media.currentTime + s))) };
   if (video) media.play().catch(() => {});
   else if (file.size < 60e6) loadWave(view, file).then((w) => { wave = w; if (w) progress(); });
 }
@@ -353,8 +432,6 @@ function render() {
 
 // While the pointer is down the card follows it exactly. After release, speed and distance decide.
 const FLICK = 0.6; // pixels per millisecond
-const EASE = 'cubic-bezier(.23, 1, .32, 1)';
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const place = (x) => `translateX(${x}px) rotate(${x / 50}deg)`;
 function enableDrag(card) {
   let grab = null; // { id, x: pointer minus card offset, at, v, t }
@@ -493,6 +570,57 @@ $('review').onclick = () => { if (!locked) review(); };
 $('resume').onclick = render;
 $('reveal').onclick = () => { const f = queued()[0]; if (f) call('reveal', { sid: session.sid, id: f.id }).catch((e) => toast(e.message)); };
 
+// ---- Settings ----
+const settings = $('settings');
+function openSettings() { settings.showModal(); pageFlow(settings.querySelector('nav [aria-current=true]').parentElement, 'open'); }
+const pageFlow = makeFlow(settings.querySelector('nav'));
+$('open-settings').onclick = openSettings;
+$('close-settings').onclick = () => settings.close();
+// Only a press that starts on the dimmed area closes it, so a drag that ends there does not.
+settings.onpointerdown = (e) => {
+  const b = settings.getBoundingClientRect();
+  if (e.target === settings && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) settings.close();
+};
+for (const button of settings.querySelectorAll('[data-page]')) button.onclick = () => {
+  for (const b of settings.querySelectorAll('[data-page]')) {
+    b.setAttribute('aria-current', String(b === button));
+    $(`page-${b.dataset.page}`).hidden = b !== button;
+  }
+  pageFlow(button.parentElement, button.dataset.page);
+};
+/** Changes the look and remembers it. The whole window fades at once instead of each part on its own. */
+function setLook(change, fade = true) {
+  Object.assign(look, change);
+  localStorage.setItem('look', JSON.stringify(look));
+  const paintLook = () => { applyLook(); player?.draw(); };
+  if (fade && !calm.matches) document.startViewTransition(paintLook); else paintLook();
+}
+systemDark.onchange = () => { if (look.mode === 'system') setLook({}); };
+const prefs = { practice: true };
+try { if (JSON.parse(localStorage.getItem('prefs')).practice === false) prefs.practice = false; } catch {}
+function showPractice() { $('practice-title').hidden = $('practice').hidden = !prefs.practice; drawColumn(); }
+$('show-practice').checked = prefs.practice;
+$('show-practice').onchange = (e) => { prefs.practice = e.target.checked; localStorage.setItem('prefs', JSON.stringify(prefs)); showPractice(); };
+const miniApp = (theme) => { const node = el('div', { className: 'mini-app' }, el('div'), el('div')); node.dataset.theme = theme; return node; };
+for (const [mode, label, ...themes] of [['light', 'Light', 'light'], ['dark', 'Dark', 'dark'], ['system', 'Same as Windows', 'light', 'dark']]) {
+  $('modes').append(el('label', {}, el('input', { type: 'radio', name: 'mode', checked: look.mode === mode, onchange: () => setLook({ mode }) }), el('div', { className: 'sample' }, ...themes.map(miniApp)), el('span', { textContent: label })));
+}
+for (const [accent, [label, color]] of Object.entries({ ...ACCENTS, custom: ['Custom', look.custom] })) {
+  const dot = el('i', {}, icon('check'));
+  dot.style.setProperty('--dot', color);
+  const radio = el('input', { type: 'radio', name: 'accent', checked: look.accent === accent, onchange: () => setLook({ accent }) });
+  const swatch = el('label', {}, radio, dot, label);
+  if (accent === 'custom') {
+    swatch.className = 'custom';
+    const picker = el('input', { type: 'color', value: color, title: 'Choose a color' });
+    picker.setAttribute('aria-label', 'Choose a custom accent color');
+    picker.onclick = () => { if (!radio.checked) { radio.checked = true; setLook({ accent }); } };
+    picker.oninput = () => { dot.style.setProperty('--dot', picker.value); radio.checked = true; setLook({ accent, custom: picker.value }, false); };
+    swatch.append(picker);
+  }
+  $('accents').append(swatch);
+}
+
 // ---- Window ----
 const tell = (message) => window.ipc?.postMessage(message);
 for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => tell(b.dataset.window);
@@ -502,10 +630,12 @@ $('edges').append(...['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((edge) => 
   return strip;
 }));
 let resizing;
-addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => { if (!$('deck').hidden) drawBars(queued()); }); });
+addEventListener('resize', () => { menu.hidePopover(); cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => { if (!$('deck').hidden) drawBars(queued()); }); });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('keydown', (e) => {
-  if (e.target.closest?.('select')) return; // arrow keys there choose an order, not a fate
+  if (settings.open) return; // nothing behind the settings reacts to keys
+  if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettings(); return; }
+  if (menu.matches(':popover-open')) return;
   if (e.altKey || e.metaKey || e.shiftKey) return;
   if (e.ctrlKey) { if (e.key.toLowerCase() === 'z' && !e.repeat) { e.preventDefault(); undo(); } return; }
   if ($('deck').hidden) return;
@@ -517,8 +647,8 @@ addEventListener('keydown', (e) => {
   if (e.key.toLowerCase() === 'm') player?.mute();
 });
 // Space also "clicks" a focused button on release. Stop that while it controls playback.
-addEventListener('keyup', (e) => { if (e.key === ' ' && player && !$('deck').hidden && !e.target.closest?.('aside, .toolbar')) e.preventDefault(); });
+addEventListener('keyup', (e) => { if (e.key === ' ' && player && !settings.open && !$('deck').hidden && !e.target.closest?.('aside, .toolbar')) e.preventDefault(); });
 
 show('welcome');
-drawColumn();
+showPractice();
 call('places').then((found) => { places = found; drawColumn(); }).catch((e) => toast(e.message));

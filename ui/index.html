@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tinderust</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/theme.js"></script>
 </head>
 <body>
 
@@ -15,7 +16,7 @@
     <div id="places"></div>
     <h2>Added by you <button id="add" class="mini" title="Choose a folder" aria-label="Choose a folder"><svg data-icon="plus"></svg></button></h2>
     <div id="added"></div>
-    <h2>Practice</h2>
+    <h2 id="practice-title">Practice</h2>
     <div id="practice"></div>
   </nav>
   <section class="tally" aria-label="This session">
@@ -24,6 +25,7 @@
     <div class="track"><i id="sorted"></i></div>
     <p class="split"><span id="tally-deleted"></span><span id="tally-kept"></span></p>
   </section>
+  <div class="folder settings-row"><button id="open-settings" title="Settings (Ctrl+,)"><svg data-icon="settings"></svg><b>Settings</b></button></div>
 </aside>
 
 <main>
@@ -33,14 +35,10 @@
     <button id="reveal" class="tool" title="Show in folder" aria-label="Show in folder" disabled><svg data-icon="external"></svg></button>
     <button id="review" class="tool" title="Review deleted files" aria-label="Review deleted files" disabled><svg data-icon="trash"></svg></button>
     <div class="handle"></div>
-    <label class="order"><span>Show first</span>
-      <select id="order">
-        <option value="new" selected>Newest files</option>
-        <option value="old">Oldest files</option>
-        <option value="size">Biggest files</option>
-      </select>
-      <svg data-icon="down"></svg>
-    </label>
+    <div class="order"><span id="order-label">Show first</span>
+      <button id="order" value="new" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="order-label order-now"><b id="order-now">Newest files</b><svg data-icon="down"></svg></button>
+      <div id="orders" class="menu" popover role="listbox" aria-labelledby="order-label"></div>
+    </div>
     <div class="window">
       <button data-window="minimize" aria-label="Minimize"><svg data-icon="minus"></svg></button>
       <button data-window="maximize" aria-label="Maximize"><svg data-icon="square"></svg></button>
@@ -74,6 +72,38 @@
     <ul id="deleted"></ul>
   </section>
 </main>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <header><svg data-icon="settings"></svg><h1 id="settings-title">Settings</h1>
+    <button id="close-settings" class="tool" aria-label="Close settings"><svg data-icon="x"></svg></button></header>
+  <nav aria-label="Settings">
+    <div class="folder"><button data-page="appearance" autofocus aria-current="true"><svg data-icon="sun"></svg><b>Appearance</b></button></div>
+    <div class="folder"><button data-page="preferences" aria-current="false"><svg data-icon="sliders"></svg><b>Preferences</b></button></div>
+    <div class="folder"><button data-page="keyboard" aria-current="false"><svg data-icon="keyboard"></svg><b>Keyboard</b></button></div>
+  </nav>
+  <section class="page" id="page-appearance">
+    <h1>Appearance</h1><p>Changes apply right away.</p>
+    <fieldset><legend>Theme</legend><div class="box" id="modes"></div></fieldset>
+    <fieldset><legend>Accent color</legend><div class="box" id="accents"></div></fieldset>
+  </section>
+  <section class="page" id="page-preferences" hidden>
+    <h1>Preferences</h1><p>Changes apply right away.</p>
+    <label class="box option"><span><b>Practice mode</b><small id="practice-hint">Shows Demo files in the left column, for trying the app without touching your own files.</small></span>
+      <input id="show-practice" type="checkbox" role="switch" aria-describedby="practice-hint"></label>
+  </section>
+  <section class="page" id="page-keyboard" hidden>
+    <h1>Keyboard</h1><p>These work while a file is on screen.</p>
+    <dl class="box keys">
+      <div><dt>Delete</dt><dd><kbd>←</kbd></dd></div>
+      <div><dt>Keep</dt><dd><kbd>→</kbd></dd></div>
+      <div><dt>Undo</dt><dd><kbd>Ctrl</kbd><kbd>Z</kbd></dd></div>
+      <div><dt>Play or pause</dt><dd><kbd>Space</kbd></dd></div>
+      <div><dt>Skip 5 seconds</dt><dd><kbd>↑</kbd><kbd>↓</kbd></dd></div>
+      <div><dt>Video sound on or off</dt><dd><kbd>M</kbd></dd></div>
+      <div><dt>Open settings</dt><dd><kbd>Ctrl</kbd><kbd>,</kbd></dd></div>
+    </dl>
+  </section>
+</dialog>
 
 <div id="toast" role="status"></div>
 <div id="edges"></div>

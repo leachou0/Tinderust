@@ -357,6 +357,12 @@ impl App {
         };
         Ok(Body::Raw { status: 200, mime: "text/plain", data: data.ok_or("No preview for this file.")?, range: None })
     }
+    /// A video or sound the web view plays, for the server in stream.rs.
+    #[cfg(target_os = "linux")]
+    pub fn media(&self, sid: u64, id: u64) -> Result<(PathBuf, &'static str), String> {
+        let path = self.regular(sid, id)?;
+        match kind(&path) { ("video" | "audio", Some(mime)) => Ok((path, mime)), _ => Err("No direct preview.".into()) }
+    }
     /// File contents. Media is served in slices, so a large video never sits in memory.
     pub fn raw(&self, sid: u64, id: u64, range: Option<&str>) -> Reply {
         const SLICE: u64 = 2 << 20;

@@ -5,6 +5,8 @@ mod guard;
 #[cfg(windows)]
 mod install;
 mod memory;
+#[cfg(target_os = "linux")]
+mod stream;
 mod sys;
 mod twins;
 mod update;
@@ -23,7 +25,7 @@ use wry::{NewWindowResponse, WebContext, WebViewBuilder, http::{Request, Respons
 // The same page has another address in each system's web view.
 const HOME: &str = if cfg!(windows) { "http://swipe.localhost/" } else { "swipe://localhost/" };
 const REMOVE: &str = "http://swipe.localhost/#remove"; // only Windows has a setup
-const PAGE_RULES: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const PAGE_RULES: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src 'self' MEDIA; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 // Files are untrusted. If one were ever opened as a page, this stops it doing anything.
 const FILE_RULES: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
@@ -126,6 +128,13 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
     let (deletes, dialogs, thumbs, setup) = (sys::Pool::new(1), sys::Pool::new(1), sys::Pool::new(4), sys::Pool::new(1));
     let (memory, twins, bin) = (sys::Pool::new(1), sys::Pool::new(1), sys::Pool::new(1));
 
+    // Linux plays videos and sounds from another address, see stream.rs. The page learns it from STREAM.
+    #[cfg(target_os = "linux")]
+    let (media_home, media) = stream::start(app.clone()).map(|(home, key)| (format!("{home}/"), format!("{home}/{key}"))).unwrap_or_default();
+    #[cfg(not(target_os = "linux"))]
+    let (media_home, media) = (String::new(), String::new());
+    let page_rules = PAGE_RULES.replace(" MEDIA", &if media_home.is_empty() { String::new() } else { format!(" {media_home}") });
+
     let mut context = WebContext::new(Some(data_dir.join("WebView2")));
     let scripted = update::test_setting("SCRIPT").and_then(|file| std::fs::read_to_string(file).ok());
     let page = WebViewBuilder::new_with_web_context(&mut context)
@@ -140,13 +149,13 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
             }
             let (sid, id, number) = (query(&req, "sid"), query(&req, "id"), query(&req, "n") as u32);
             match path.as_str() {
-                "/" => responder.respond(reply(200, "text/html; charset=utf-8", PAGE_RULES, None, if mode == Mode::App { include_bytes!("../ui/index.html").as_slice() } else { include_bytes!("../ui/setup.html").as_slice() })),
-                "/app.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/app.js").as_slice())),
-                "/setup.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/setup.js").as_slice())),
-                "/words.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/words.js").as_slice())),
-                "/office.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/office.js").as_slice())),
-                "/theme.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/theme.js").as_slice())),
-                "/style.css" => responder.respond(reply(200, "text/css; charset=utf-8", PAGE_RULES, None, include_bytes!("../ui/style.css").as_slice())),
+                "/" => responder.respond(reply(200, "text/html; charset=utf-8", &page_rules, None, if mode == Mode::App { include_bytes!("../ui/index.html").as_slice() } else { include_bytes!("../ui/setup.html").as_slice() })),
+                "/app.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", &page_rules, None, include_bytes!("../ui/app.js").as_slice())),
+                "/setup.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", &page_rules, None, include_bytes!("../ui/setup.js").as_slice())),
+                "/words.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", &page_rules, None, include_bytes!("../ui/words.js").as_slice())),
+                "/office.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", &page_rules, None, include_bytes!("../ui/office.js").as_slice())),
+                "/theme.js" => responder.respond(reply(200, "text/javascript; charset=utf-8", &page_rules, None, include_bytes!("../ui/theme.js").as_slice())),
+                "/style.css" => responder.respond(reply(200, "text/css; charset=utf-8", &page_rules, None, include_bytes!("../ui/style.css").as_slice())),
                 "/inter.woff2" => responder.respond(reply(200, "font/woff2", FILE_RULES, None, include_bytes!("../assets/inter.woff2").as_slice())),
                 "/inter-ext.woff2" => responder.respond(reply(200, "font/woff2", FILE_RULES, None, include_bytes!("../assets/inter-ext.woff2").as_slice())),
                 "/thumb" => { let (px, icon) = (query(&req, "px") as i32, query(&req, "icon") == 1); thumbs.run(move || responder.respond(finish(app.thumb(sid, id, px, icon)))) }
@@ -159,6 +168,7 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
                 _ => responder.respond(finish(Err("Not found".into()))),
             }
         })
+        .with_initialization_script(format!("window.STREAM = {};", serde_json::json!(media)))
         // The page draws its own title bar, so it asks for window actions here.
         .with_ipc_handler(move |req| { let _ = commands.send_event(req.body().clone()); })
         .with_background_color((shade.0, shade.1, shade.2, 255))

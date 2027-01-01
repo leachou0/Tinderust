@@ -20,13 +20,11 @@
     const r = await fetch(url('thumb', file(name), { px: 256, icon: 0 })); const b = await createImageBitmap(await r.blob()); return [r.status, b.width, b.height];
   });
   for (const [tag, name] of [['video', 'lake ride.mp4'], ['audio', 'voice memo 12.wav']]) await test(`plays ${tag}`, async () => {
-    const media = Object.assign(document.createElement(tag), { src: url('raw', file(name)), muted: true });
+    const media = Object.assign(document.createElement(tag), { src: (window.STREAM || '') + url('raw', file(name)), muted: true });
     document.body.append(media);
     const failed = new Promise((done) => { media.onerror = () => done(`error ${media.error?.code} ${media.error?.message}`); });
     const played = media.play().then(async () => { await sleep(1200); return [media.currentTime > 0.3, media.duration, media.videoWidth]; });
-    const result = await Promise.race([failed, played]);
-    media.remove();
-    return result;
+    try { return await Promise.race([failed, played]); } finally { media.remove(); }
   });
   await test('delete and undo', async () => {
     const before = session.queue.length, name = current().name;
@@ -34,6 +32,12 @@
     const middle = session.queue.length;
     await undo(); await sleep(1200);
     return [before, middle, session.queue.length, current().name === name, $('toast').textContent];
+  });
+  await test('player in the card', async () => {
+    const clip = file('lake ride.mp4');
+    session.queue.sort((a, b) => (b === clip) - (a === clip)); render(); await sleep(2500);
+    const media = document.querySelector('#stack video');
+    return [media?.currentTime > 0.2, media?.error?.message ?? null, document.querySelector('.player .time')?.textContent];
   });
   await test('bin', () => post('bin'));
   await test('update check', () => post('update_check'));

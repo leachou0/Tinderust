@@ -5,8 +5,11 @@ use std::sync::Mutex;
 
 pub struct Memory { file: PathBuf, turn: Mutex<()> }
 
-/// Folders are the same whatever their capital letters.
-fn key(folder: &Path) -> String { folder.to_string_lossy().to_lowercase() }
+/// Folders are the same whatever their capital letters, except on Linux.
+fn key(folder: &Path) -> String {
+    let text = folder.to_string_lossy();
+    if cfg!(target_os = "linux") { text.into_owned() } else { text.to_lowercase() }
+}
 /// Size and date say whether it is still the file the user decided on.
 fn stamp(size: u64, mtime: u64) -> Value { json!([size, mtime]) }
 

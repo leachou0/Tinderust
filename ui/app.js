@@ -439,7 +439,7 @@ function fillPreview(card, view, file) {
 }
 function addPlayer(card, view, file) {
   const video = file.kind === 'video';
-  const media = el(file.kind, { src: url('raw', file), preload: 'metadata', playsInline: true, loop: video });
+  const media = el(file.kind, { src: (window.STREAM || '') + url('raw', file), preload: 'metadata', playsInline: true, loop: video });
   const play = el('button', { title: t('Play or pause (Space)') }, icon('play'));
   play.setAttribute('aria-label', t('Play'));
   const bar = el('i');

@@ -359,6 +359,8 @@ const NAMES = SYSTEM === 'windows' ? {} : {
 };
 const named = (text) => {
   if (SYSTEM === 'windows') return text;
+  // Endings follow the last vowel, and Sepeti has another one than Kutusu: Kutusunda, but Sepetinde.
+  if (language === 'tr') text = text.replace(/Geri Dönüşüm Kutu(su)?n(['’]?)([dt]?)([aıu])/g, (all, its, mark, d, vowel) => `Çöp Sepetin${mark}${d}${vowel === 'a' ? 'e' : 'i'}`);
   for (const [from, to] of NAMES[language] ?? []) text = text.replaceAll(from, to);
   text = text.replaceAll('Windows', SYSTEM === 'mac' ? 'macOS' : 'Linux');
   if (SYSTEM === 'mac') text = text.replaceAll('Ctrl+', '⌘').replaceAll('d’AppData', 'de la Bibliothèque').replaceAll('AppData', { tr: 'Kitaplık', es: 'Biblioteca' }[language] ?? 'Library').replace(/\bPC\b/g, 'Mac');

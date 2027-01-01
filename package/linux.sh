@@ -14,7 +14,7 @@ get linuxdeploy-plugin-gtk.sh https://raw.githubusercontent.com/linuxdeploy/linu
 cp -r --parents "$lib/webkit2gtk-4.1" "$app"
 # Sound and video.
 mkdir -p "$app$lib/gstreamer-1.0"
-for part in alsa app audioconvert audiofx audioparsers audiorate audioresample autodetect coreelements deinterlace flac gio id3demux isomp4 libav matroska mpg123 ogg opengl opus opusparse \
+for part in alsa app audioconvert audiofx audioparsers audiorate audioresample autodetect coreelements debugutilsbad deinterlace flac gio id3demux isomp4 libav matroska mpg123 ogg opengl opus opusparse \
   playback pulseaudio typefindfunctions videoconvert videofilter videoparsersbad videorate videoscale volume vorbis vpx wavparse; do
   [ -f "$lib/gstreamer-1.0/libgst$part.so" ] && cp "$lib/gstreamer-1.0/libgst$part.so" "$app$lib/gstreamer-1.0/" || echo "no plugin $part"
 done
@@ -27,8 +27,13 @@ cd "$APPDIR/usr"
 export PATH="$APPDIR/usr/bin:$PATH"
 export GST_PLUGIN_SYSTEM_PATH_1_0="$APPDIR/usr/lib/x86_64-linux-gnu/gstreamer-1.0"
 export GST_PLUGIN_SCANNER_1_0="$GST_PLUGIN_SYSTEM_PATH_1_0/gst-plugin-scanner"
-# Nearly every desktop has this library. Where it is missing, ours steps in.
-if ! { ldconfig -p || /sbin/ldconfig -p; } 2>/dev/null | grep -q libGLESv2.so.2; then export LD_LIBRARY_PATH="$APPDIR/usr/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
+# Nearly every desktop has these libraries. Where one is missing, ours steps in.
+known=$({ ldconfig -p || /sbin/ldconfig -p; } 2>/dev/null || true)
+for library in libGLESv2.so.2 libasound.so.2; do
+  case "$known" in *"$library"*) ;; *) export LD_LIBRARY_PATH="$APPDIR/usr/fallback/$library${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;; esac
+done
+# The fast way to draw needs graphics drivers that match our web view. Elsewhere the page would stay empty.
+export WEBKIT_DISABLE_DMABUF_RENDERER="${WEBKIT_DISABLE_DMABUF_RENDERER:-1}"
 export GST_REGISTRY_1_0="${XDG_CACHE_HOME:-$HOME/.cache}/tinderust-gstreamer.bin"
 H
 for p in poppler-utils libarchive-tools gstreamer1.0-libav libwebkit2gtk-4.1-0; do [ -f "/usr/share/doc/$p/copyright" ] && cp "/usr/share/doc/$p/copyright" "$app/usr/share/licenses/$p"; done
@@ -39,7 +44,7 @@ linuxdeploy-x86_64.AppImage --appdir "$app" -e target/release/Tinderust -e "$(co
   -d package/tinderust.desktop -i target/tinderust.png "${extra[@]}" --plugin gtk
 # The place of the parts is built into the library as /usr/lib/... A path of the same length that starts at the current folder finds them here.
 find "$app/usr/lib" -type f -name 'libwebkit2gtk-4.1.so*' -exec sed -i 's|/usr/lib/x86_64-linux-gnu/webkit2gtk|././/lib/x86_64-linux-gnu/webkit2gtk|g' {} +
-mkdir -p "$app/usr/fallback" && cp -L "$lib/libGLESv2.so.2" "$app/usr/fallback/"
+for library in libGLESv2.so.2 libasound.so.2; do mkdir -p "$app/usr/fallback/$library"; cp -L "$lib/$library" "$app/usr/fallback/$library/"; done
 cd target
 LDAI_OUTPUT=Tinderust.AppImage OUTPUT=Tinderust.AppImage linuxdeploy-x86_64.AppImage --appdir "$app" --output appimage
 ls -l Tinderust.AppImage

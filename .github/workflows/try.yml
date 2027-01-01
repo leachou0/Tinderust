@@ -1,0 +1,40 @@
+name: Try on other Linux systems
+on:
+  push:
+    branches: [mac-linux]
+    paths: [.github/workflows/try.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: fedora, image: "fedora:latest", install: "dnf install -y xorg-x11-server-Xvfb openbox ImageMagick dbus-daemon xorg-x11-xauth mesa-libGL mesa-libEGL mesa-dri-drivers fontconfig findutils procps-ng", gles: "dnf install -y libglvnd-gles" }
+          - { name: debian, image: "debian:12", install: "apt-get update && apt-get install -y --no-install-recommends xvfb xauth openbox imagemagick dbus dbus-x11 libgl1 libegl1 libgl1-mesa-dri fontconfig procps", gles: "apt-get install -y --no-install-recommends libgles2" }
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: linux, path: target/in, run-id: 53165304385, github-token: "${{ github.token }}" }
+      - run: ${{ matrix.install }}
+      - name: Try
+        shell: bash
+        run: |
+          export HOME=/root APPIMAGE_EXTRACT_AND_RUN=1 WAIT=35; chmod +x target/in/out/Check.AppImage
+          try() { name=$1; shift; echo "######## $name"; env "$@" xvfb-run -a -s "-screen 0 1400x950x24" dbus-run-session bash -c "openbox & sleep 1; package/check.sh $PWD/target/in/out/Check.AppImage ${{ matrix.name }}-$name" 2>&1 | grep -v Openbox | head -30; }
+          try nodmabuf WEBKIT_DISABLE_DMABUF_RENDERER=1
+          try nocompositing WEBKIT_DISABLE_COMPOSITING_MODE=1
+          ${{ matrix.gles }}
+          try gles EGL_LOG_LEVEL=debug
+          try gles-nodmabuf WEBKIT_DISABLE_DMABUF_RENDERER=1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: target/check

@@ -2,16 +2,17 @@
 use super::{Layout, unix::*};
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::{Retained, autoreleasepool}, sel};
 use objc2_app_kit::*;
-use objc2_core_foundation::CGSize;
+use objc2_core_foundation::{CFDictionary, CFString, CFURL, CGSize};
 use objc2_core_graphics::CGImage;
-use objc2_foundation::{NSDictionary, NSError, NSFileManager, NSPoint, NSRect, NSSize, NSString, NSURL, ns_string};
+use objc2_foundation::{NSDictionary, NSError, NSFileManager, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL, ns_string};
+use objc2_image_io::*;
 use objc2_pdf_kit::{PDFDisplayBox, PDFDocument};
 use objc2_quick_look_thumbnailing::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 use tao::{dpi::LogicalPosition, event_loop::{EventLoop, EventLoopBuilder}, platform::macos::WindowBuilderExtMacOS, window::{Window, WindowBuilder}};
-use wry::{WebView, WebViewBuilder};
+use wry::{WebView, WebViewBuilder, WebViewBuilderExtDarwin};
 
 /// macOS hands out objects that are only freed at the end of such a pool.
 pub fn with_memory(job: impl FnOnce()) { autoreleasepool(|_| job()) }
@@ -106,12 +107,26 @@ fn picture_png(image: &NSImage, width: f64, height: f64) -> Result<Vec<u8>> {
     let image = unsafe { image.CGImageForProposedRect_context_hints(&mut area, None, None) };
     png(&*image.ok_or("No preview for this file.")?)
 }
+/// A small version of a picture, turned the way the camera was held. None when the file is no picture.
+fn small_picture(path: &Path, px: i32) -> Option<Vec<u8>> {
+    let (url, yes, size) = (url(path), NSNumber::new_bool(true), NSNumber::new_i32(px));
+    // These types are the same object under two names.
+    let key = |k: &'static CFString| unsafe { &*(k as *const CFString).cast::<NSString>() };
+    let keys = unsafe { [key(kCGImageSourceCreateThumbnailFromImageAlways), key(kCGImageSourceCreateThumbnailWithTransform), key(kCGImageSourceThumbnailMaxPixelSize)] };
+    let options = NSDictionary::from_slices(&keys, &[&*yes, &*yes, &*size]);
+    let source = unsafe { CGImageSource::with_url(&*Retained::as_ptr(&url).cast::<CFURL>(), None) }?;
+    let image = unsafe { source.thumbnail_at_index(0, Some(&*Retained::as_ptr(&options).cast::<CFDictionary>())) }?;
+    png(&image).ok()
+}
 /// PNG from Quick Look, which covers pictures, videos, PDF, Office files and more. The bool is true
 /// when it is only the file type icon, because nothing else was available or `icon_only` asked for it.
 pub fn thumbnail(path: &Path, px: i32, icon_only: bool) -> Result<(Vec<u8>, bool)> {
     if !icon_only {
+        let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        if !pdf && let Some(data) = small_picture(path, px) { return Ok((data, false)); }
         let (tx, rx) = mpsc::channel();
-        let done = block2::RcBlock::new(move |found: *mut QLThumbnailRepresentation, _: *mut NSError| {
+        let done = block2::RcBlock::new(move |found: *mut QLThumbnailRepresentation, error: *mut NSError| {
+            if cfg!(any(test, feature = "testing")) && let Some(e) = unsafe { error.as_ref() } { eprintln!("Quick Look: {e:?}"); }
             let image = unsafe { found.as_ref() }.map(|f| unsafe { f.CGImage() });
             let _ = tx.send(image.and_then(|i| png(&i).ok()));
         });
@@ -163,12 +178,13 @@ pub const NO_WEBVIEW: &str = "The web view could not start.";
 pub fn event_loop() -> EventLoop<String> { EventLoopBuilder::<String>::with_user_event().build() }
 /// Mac buttons at the top left, over the page's own title bar.
 pub fn dress(builder: WindowBuilder) -> WindowBuilder {
-    builder.with_titlebar_transparent(true).with_title_hidden(true).with_fullsize_content_view(true).with_traffic_light_inset(LogicalPosition::new(18.0, 20.0))
+    builder.with_titlebar_transparent(true).with_title_hidden(true).with_fullsize_content_view(true)
 }
 pub fn owner(_: &Window) -> isize { 0 }
 pub fn put_page(page: WebViewBuilder, window: &Window) -> wry::Result<WebView> {
     if let Some(mtm) = MainThreadMarker::new() { menu(mtm); }
-    page.build(window)
+    // In the middle of the page's own title bar.
+    page.with_traffic_light_inset(LogicalPosition::new(20.0, 24.0)).build(window)
 }
 /// Without a menu, Cmd+Q, Cmd+C and the like do nothing. Undo is left out, because the page handles Cmd+Z itself.
 fn menu(mtm: MainThreadMarker) {

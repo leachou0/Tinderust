@@ -35,8 +35,8 @@
   });
   await test('player in the card', async () => {
     const clip = file('lake ride.mp4');
-    session.queue.sort((a, b) => (b === clip) - (a === clip)); render(); await sleep(2500);
-    const media = document.querySelector('#stack video');
+    session.at = clip; render(); await sleep(2500);
+    const media = player?.media;
     return [media?.currentTime > 0.2, media?.error?.message ?? null, document.querySelector('.player .time')?.textContent];
   });
   await test('bin', () => post('bin'));

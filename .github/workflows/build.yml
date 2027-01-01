@@ -2,6 +2,7 @@ name: Mac and Linux
 on:
   push:
     branches: [mac-linux]
+    paths-ignore: [.github/workflows/try.yml]
   workflow_dispatch:
 permissions:
   contents: read

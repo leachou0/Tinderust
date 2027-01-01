@@ -133,6 +133,7 @@ const AUTHOR: &str = "https://guns.lol/leachou0";
 const RELEASE: &str = "https://github.com/leachou0/Tinderust/releases/latest";
 /// The addresses are fixed, so the page cannot open anything else.
 pub fn open_author() { super::open_address(AUTHOR); }
+pub fn open_services() { super::open_address("https://github.com/leachou0/Services-Reimagined"); }
 pub fn open_release() { super::open_address(RELEASE); }
 
 /// Waits for another copy of this program to close, but not forever.

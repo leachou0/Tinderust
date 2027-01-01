@@ -208,6 +208,7 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
                 let _ = std::fs::write(&shade_file, &command[6..]);
             }
             Event::UserEvent(command) if command == "author" => sys::open_author(),
+            Event::UserEvent(command) if command == "services" => sys::open_services(),
             Event::UserEvent(command) if command == "release" => sys::open_release(),
             Event::UserEvent(command) if command == "restart" => match restart(&updates.updater, &window) {
                 Ok(()) => quit(),

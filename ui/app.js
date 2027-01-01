@@ -37,6 +37,7 @@ function paint(svg, name) {
   svg.innerHTML = ICONS[name];
   return svg;
 }
+ICONS.services = '<circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/><path d="M10.5 7H20M4 7h1.5M4 17h9.5m5 0H20"/>'; // the icon of Services Reimagined
 ICONS.apps = '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>';
 ICONS.search = '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.4-4.4"/>';
 ICONS.copies = '<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>';

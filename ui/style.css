@@ -76,6 +76,8 @@ nav .none { padding: 4px 10px; color: var(--dim); font-size: 13px; }
 .split { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
 
 #all-time { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgb(var(--ink) / .08); font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; }
+#empty-bin { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; min-height: 30px; height: auto; margin-top: 10px; padding: 5px 8px; font-size: 13px; white-space: normal; }
+#empty-bin svg { flex: none; width: 14px; height: 14px; }
 /* A newer version is out. Sits in the column, so it never covers a file or takes the keyboard. */
 #update { margin: 8px 8px 0; padding: 10px 12px 12px; border-radius: 10px; background: var(--picked); border: 1px solid var(--picked-edge); transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out); }
 @starting-style { #update:not([hidden]) { opacity: 0; transform: translateY(8px); } }

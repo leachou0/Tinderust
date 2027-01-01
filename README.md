@@ -21,7 +21,7 @@
 
 - **Swipe, click or use the arrow keys.** Drag slowly or flick. Flick back to cancel.
 - **See the file before you decide.** Photos, videos, sounds, PDFs, Word, PowerPoint and Excel files open right on the card, and long ones scroll. See [What you can preview](#what-you-can-preview).
-- **Nothing is gone for good.** Deleted files go to the Recycle Bin, and Ctrl+Z puts them back.
+- **Nothing is gone for good.** Deleted files go to the Recycle Bin, and Ctrl+Z puts them back until you empty the bin.
 - **Important folders are blocked.** Windows and installed apps cannot be opened. AppData, code projects and similar folders show a warning first. See [Safety](#safety).
 - **Your folders on the left.** Downloads, Pictures, Videos, Music, Desktop and Documents, plus any you add.
 - **Look ahead.** The strip at the bottom holds every file that is left, always in order. Scroll it with the mouse wheel, click a file to continue from there, or drag the line above it to make it bigger.
@@ -58,7 +58,7 @@ Made for 64-bit Windows and tested on Windows 11. It needs the Microsoft WebView
 1. Pick a folder on the left. Press **+** to add another one.
 2. Swipe left to delete the file, or right to keep it.
 3. Press the trash icon at the top to review what you deleted and put files back.
-4. Empty the Recycle Bin when you want the space back.
+4. Press **Empty Recycle Bin** at the bottom left when you want the space back. It asks first, because this deletes everything in the bin for good, also files you deleted outside Tinderust.
 
 To try it without risk, choose **Demo files** first. They are throwaway files made by the app.
 

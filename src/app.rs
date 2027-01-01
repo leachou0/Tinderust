@@ -255,6 +255,33 @@ impl App {
         }
     }
 
+    /// Where the files deleted here now live in the Recycle Bin.
+    fn in_bin(&self) -> Vec<PathBuf> {
+        let s = self.sessions.lock().unwrap();
+        s.values().flat_map(|s| s.files.values()).filter_map(|f| match &f.state { State::Gone(bin) => bin.clone(), _ => None }).collect()
+    }
+    fn bin(&self) -> Reply {
+        let (items, bytes) = shell::bin_size(&self.in_bin())?;
+        Ok(Body::Json(json!({ "items": items, "bytes": bytes })))
+    }
+    /// Empties the Recycle Bin and says which files deleted here can no longer be put back.
+    fn empty_bin(&self) -> Reply {
+        let own = self.in_bin();
+        let before = shell::bin_size(&own)?;
+        // Windows reports an error for a bin that is already empty.
+        let result = if before.0 > 0 { shell::empty_bin(&own) } else { Ok(()) };
+        let left = shell::bin_size(&own)?;
+        if left == before && left.0 > 0 { result?; return Err("Windows did not empty the Recycle Bin.".into()); }
+        let mut gone = Vec::new();
+        for (sid, session) in self.sessions.lock().unwrap().iter_mut() {
+            for (id, file) in session.files.iter_mut() {
+                let State::Gone(bin) = &file.state else { continue };
+                if bin.as_ref().map_or(left.0 == 0, |b| !b.exists()) { file.state = State::Gone(None); gone.push([*sid, *id]); }
+            }
+        }
+        Ok(Body::Json(json!({ "items": left.0, "bytes": left.1, "freed": before.1.saturating_sub(left.1), "gone": gone })))
+    }
+
     pub fn call(&self, name: &str, body: &Value) -> Reply {
         let num = |k: &str| body[k].as_u64().unwrap_or(0);
         match name {
@@ -292,6 +319,8 @@ impl App {
             "twins" => self.find_twins(num("sid")),
             "twins_progress" => Ok(Body::Json(json!({ "done": self.twins.progress() }))),
             "twins_stop" => { self.twins.stop(); Ok(Body::Json(json!({}))) }
+            "bin" => self.bin(),
+            "bin_empty" => self.empty_bin(),
             "undo" => self.undo(num("sid"), num("id")),
             "reveal" => { shell::reveal(&self.find(num("sid"), num("id"))?.1.path); Ok(Body::Json(json!({}))) }
             _ => Err("Not found".into()),

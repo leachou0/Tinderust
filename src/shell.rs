@@ -135,6 +135,44 @@ pub fn recycle(path: &Path) -> Result<Option<PathBuf>, String> {
     Ok(o.bin_path)
 }
 
+/// Number of items and bytes in the Recycle Bin, on all drives together.
+#[cfg(not(feature = "testing"))]
+pub fn bin_size(_: &[PathBuf]) -> Result<(u64, u64), String> {
+    let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    unsafe { SHQueryRecycleBinW(None, &mut info) }.map_err(|e| e.message())?;
+    Ok((info.i64NumItems.max(0) as u64, info.i64Size.max(0) as u64))
+}
+/// Deletes everything in the Recycle Bin for good, on all drives. The page asks first.
+#[cfg(not(feature = "testing"))]
+pub fn empty_bin(_: &[PathBuf]) -> Result<(), String> {
+    unsafe { SHEmptyRecycleBinW(None, None, SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) }.map_err(|e| e.message())
+}
+
+// Test builds never touch the real bin. They make one up from TINDERUST_BIN ("items,bytes") and
+// the files this run deleted itself, and remove only those. "stuck" makes emptying fail.
+#[cfg(feature = "testing")]
+static MADE_UP: Mutex<Option<(u64, u64)>> = Mutex::new(None);
+#[cfg(feature = "testing")]
+pub fn bin_size(own: &[PathBuf]) -> Result<(u64, u64), String> {
+    let (items, bytes) = *MADE_UP.lock().unwrap().get_or_insert_with(|| {
+        let text = crate::update::test_setting("BIN").unwrap_or_default();
+        text.split_once(',').and_then(|(n, b)| Some((n.parse().ok()?, b.parse().ok()?))).unwrap_or_default()
+    });
+    let sizes: Vec<u64> = own.iter().filter_map(|p| Some(std::fs::metadata(p).ok()?.len())).collect();
+    Ok((items + sizes.len() as u64, bytes + sizes.iter().sum::<u64>()))
+}
+#[cfg(feature = "testing")]
+pub fn empty_bin(own: &[PathBuf]) -> Result<(), String> {
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    if crate::update::test_setting("STUCK").is_some() { return Err("Made-up failure".into()); }
+    *MADE_UP.lock().unwrap() = Some((0, 0));
+    for file in own {
+        let _ = std::fs::remove_file(file);
+        if let Some(note) = note_for(file) { let _ = std::fs::remove_file(note); }
+    }
+    Ok(())
+}
+
 /// The bin stores contents as $Rxxxx and a matching $Ixxxx note with the original path.
 fn note_for(bin_path: &Path) -> Option<PathBuf> {
     let name = bin_path.file_name()?.to_str()?;

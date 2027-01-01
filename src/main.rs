@@ -137,7 +137,7 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
     let updates = app.clone();
     // Deletes run one at a time. Thumbnails and the folder window never hold them up.
     let (deletes, dialogs, thumbs, setup) = (shell::Pool::new(1), shell::Pool::new(1), shell::Pool::new(4), shell::Pool::new(1));
-    let (memory, twins) = (shell::Pool::new(1), shell::Pool::new(1));
+    let (memory, twins, bin) = (shell::Pool::new(1), shell::Pool::new(1), shell::Pool::new(1));
 
     let mut context = WebContext::new(Some(data_dir.join("WebView2")));
     let _webview = WebViewBuilder::new_with_web_context(&mut context)
@@ -147,7 +147,7 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
             if req.method() == "POST" {
                 let Some(name) = path.strip_prefix("/api/").map(str::to_string) else { return responder.respond(finish(Err("Not found".into()))) };
                 let body = serde_json::from_slice(req.body()).unwrap_or_default();
-                let pool = match name.as_str() { "delete" | "undo" => &deletes, "pick" => &dialogs, "update_check" | "update_download" | "install" | "remove" => &setup, "keep" | "forget" => &memory, "twins" => &twins, _ => &thumbs };
+                let pool = match name.as_str() { "delete" | "undo" | "bin_empty" => &deletes, "bin" => &bin, "pick" => &dialogs, "update_check" | "update_download" | "install" | "remove" => &setup, "keep" | "forget" => &memory, "twins" => &twins, _ => &thumbs };
                 return pool.run(move || responder.respond(finish(app.call(&name, &body))));
             }
             let (sid, id, number) = (query(&req, "sid"), query(&req, "id"), query(&req, "n") as u32);

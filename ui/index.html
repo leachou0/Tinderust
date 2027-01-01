@@ -31,6 +31,7 @@
     <div class="track"><i id="sorted"></i></div>
     <p class="split"><span id="tally-deleted"></span><span id="tally-kept"></span></p>
     <p id="all-time" hidden></p>
+    <button id="empty-bin" class="plain" disabled><svg data-icon="trash"></svg><span>Empty Recycle Bin</span></button>
   </section>
   <div class="folder settings-row"><button id="open-settings" title="Settings (Ctrl+,)"><svg data-icon="settings"></svg><b>Settings</b></button></div>
 </aside>
@@ -163,7 +164,7 @@
   <h1 id="warning-title"></h1>
   <p id="warning-text"></p>
   <p class="where-to" id="warning-path"></p>
-  <p>Deleted files go to the Recycle Bin, so you can still put them back.</p>
+  <p id="warning-note">Deleted files go to the Recycle Bin, so you can still put them back.</p>
   <div><button id="warning-no" class="plain" autofocus>Cancel</button><button id="warning-yes" class="plain risky">Open anyway</button></div>
 </dialog>
 

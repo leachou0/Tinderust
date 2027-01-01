@@ -187,9 +187,50 @@ function drawTally() {
   $('all-time').textContent = t('{size} in total', { size: size(total.bytes) });
   $('all-time').title = plural(total.files, '{n} file moved to the Recycle Bin since you started', '{n} files moved to the Recycle Bin since you started');
   $('sorted').style.transform = `scaleX(${session ? session.history.length / Math.max(1, session.history.length + session.queue.length) : 0})`;
-  $('review').disabled = !deleted.length;
-  $('undo').disabled = locked || !session?.history.length;
+  $('review').disabled = !deleted.some((h) => !h.gone);
+  $('undo').disabled = locked || emptying || !session?.history.some((h) => !h.gone);
 }
+// ---- Recycle Bin ----
+let emptying = false, binTimer;
+let bin = null; // { items, bytes } for everything in it, null until Windows has answered
+function drawBin() {
+  const none = bin && !bin.items;
+  $('empty-bin').disabled = emptying || !bin || none;
+  $('empty-bin').lastElementChild.textContent = t(emptying ? 'Emptying...' : none ? 'Recycle Bin is empty' : 'Empty Recycle Bin');
+  $('empty-bin').title = bin?.items ? plural(bin.items, '{n} item, {size}', '{n} items, {size}', { size: size(bin.bytes) }) : '';
+}
+/** Asks Windows again after a short pause, so many deletes in a row cause one question. */
+function checkBin(wait = 600) {
+  clearTimeout(binTimer);
+  binTimer = setTimeout(() => call('bin').then((now) => { if (!emptying) { bin = now; drawBin(); } }, () => {}), wait);
+}
+$('empty-bin').onclick = async () => {
+  if (locked || emptying) return;
+  // Deletes that still run finish first, so the numbers in the question are right.
+  await Promise.all([...opened.values()].flatMap((s) => s.history.map((h) => h.request)));
+  try { bin = await call('bin'); } catch (e) { return toast(e.message); }
+  drawBin();
+  if (!bin.items || emptying || document.querySelector('dialog[open]')) return;
+  const sure = await ask({
+    title: t('Empty the Recycle Bin?'), yes: t('Empty Recycle Bin'), note: false,
+    text: plural(bin.items, '{n} item, {size}, will be deleted for good. This is everything in the bin, also what you deleted outside Tinderust. You cannot undo this.', '{n} items, {size}, will be deleted for good. This is everything in the bin, also what you deleted outside Tinderust. You cannot undo this.', { size: size(bin.bytes) }),
+  });
+  if (!sure) return;
+  emptying = true;
+  drawBin(); drawTally();
+  try {
+    const { gone, freed, ...left } = await call('bin_empty');
+    bin = left;
+    const lost = new Set(gone.map(String));
+    for (const entry of [...opened.values()].flatMap((s) => s.history)) if (entry.action === 'delete' && lost.has(`${entry.sid},${entry.file.id}`)) entry.gone = true;
+    toast(left.items ? plural(left.items, '{n} item is still in the Recycle Bin. Another program may be using it.', '{n} items are still in the Recycle Bin. Another program may be using them.') : t('Recycle Bin emptied, {size} freed.', { size: size(freed) }));
+  } catch (e) { toast(e.message); }
+  emptying = false;
+  drawBin(); drawTally();
+  if (!$('done').hidden) review();
+  checkBin();
+};
+addEventListener('focus', () => checkBin(200)); // the bin may have changed in Windows
 let total = { files: 0, bytes: 0 }; // everything ever deleted here, without Demo files
 function saveAdded() { localStorage.setItem('added', JSON.stringify(added)); drawColumn(); }
 
@@ -206,11 +247,12 @@ async function go(path, name = 'open') {
 }
 /** Asks first. Closing the window in any way means no. */
 const confirmFolder = ({ name, path, warning }) => ask({ title: t('Open {name}?', { name }), text: translateMessage(warning), path, yes: t('Open anyway') });
-function ask({ title, text, path = '', yes }) {
+function ask({ title, text, path = '', yes, note = true }) {
   $('warning-title').textContent = title;
   $('warning-text').textContent = text;
   $('warning-path').textContent = path;
   $('warning-path').hidden = !path;
+  $('warning-note').hidden = !note;
   $('warning-yes').textContent = yes;
   const box = $('warning');
   box.returnValue = '';
@@ -897,6 +939,7 @@ async function remove(entry) {
     const reply = await call('delete', { sid, id: file.id, twin: entry.twin });
     total = reply.total;
     drawTally();
+    checkBin();
     return true;
   } catch (e) {
     home.history = home.history.filter((h) => h !== entry);
@@ -921,16 +964,19 @@ async function putBack(entry) {
     const done = await entry.request;
     if (!done) return false;
     if (done === true) total = (await call('undo', { sid: entry.sid, id: entry.file.id })).total;
+    checkBin();
   }
   entry.home.history = entry.home.history.filter((h) => h !== entry);
   return true;
 }
 async function undo() {
-  if (locked || !session?.history.length) return;
+  // Files that were emptied from the bin are skipped.
+  const final = session?.history.findLast((h) => !h.gone);
+  if (locked || emptying || !final) return;
   locked = true;
   stopPicking();
   drawColumn();
-  const home = session, { action, batch } = home.history.at(-1), entries = home.history.filter((h) => h.batch === batch), restored = [];
+  const home = session, { action, batch } = final, entries = home.history.filter((h) => h.batch === batch && !h.gone), restored = [];
   for (const entry of entries) entry.stopped = true;
   let failed = 0, why = '';
   if (action === 'keep') {
@@ -1034,10 +1080,11 @@ function review() {
   stopPlayer();
   topCard()?.remove();
   show('done');
-  const deleted = [...opened.values()].flatMap((s) => s.history).filter((h) => h.action === 'delete');
+  const all = [...opened.values()].flatMap((s) => s.history).filter((h) => h.action === 'delete'), deleted = all.filter((h) => !h.gone);
   const finished = session && !session.queue.length, earlier = finished ? session.earlier.length : 0;
   $('done-title').textContent = finished ? t('{name}: all sorted', { name: titleOf(session) }) : t('Deleted files');
   $('done-text').textContent = deleted.length ? plural(deleted.length, '{n} file in the Recycle Bin, {size}. Empty the bin to free up the space.', '{n} files in the Recycle Bin, {size}. Empty the bin to free up the space.', { size: size(sum(deleted.map((h) => h.file))) })
+    : all.length ? t('The files you deleted are no longer in the Recycle Bin.')
     : finished && !session.files.length ? t('No files here. Files inside its subfolders are not shown.') : earlier ? t('You have already decided on every file here.') : t('Nothing was deleted.');
   $('kept-again').hidden = !earlier;
   $('kept-again').textContent = plural(earlier, 'Show {n} kept before', 'Show {n} kept before');
@@ -1046,7 +1093,7 @@ function review() {
     const button = el('button', { className: 'plain', textContent: t('Put back') });
     button.setAttribute('aria-label', t('Put back {name}', { name: entry.file.name }));
     button.onclick = async () => {
-      if (locked) return;
+      if (locked || emptying) return;
       button.disabled = true;
       try {
         if (await putBack(entry)) {
@@ -1172,6 +1219,7 @@ function setLanguage(value) {
 /** Writes every text again in the chosen language. Folders, places and undo stay as they are. */
 function drawWords() {
   translatePage();
+  drawBin();
   $('order-now').textContent = t(ORDERS[$('order').value]);
   if (update.state) showUpdate(update.state, update.state === 'offer' ? t('Version {version} is ready.', { version: update.version }) : $('update-text').textContent);
   $('check-updates').textContent = t('Check for updates');
@@ -1305,6 +1353,7 @@ $('show-updates').onchange = (e) => { prefs.updates = e.target.checked; savePref
 setTimeout(() => { if (prefs.updates) checkUpdates(); }, 1500);
 setInterval(() => { if (prefs.updates) checkUpdates(); }, LATER / 4);
 
+checkBin(0);
 call('about').then(({ version, total: all }) => { total = all; drawColumn(); $('version').textContent = thisVersion = `Tinderust ${version}`; }).catch(() => {});
 for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => tell(b.dataset.window);
 $('edges').append(...['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((edge) => {

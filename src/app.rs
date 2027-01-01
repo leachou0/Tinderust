@@ -217,7 +217,8 @@ impl App {
         Ok(Body::Json(json!({ "groups": self.twins.find(files) })))
     }
     /// `twin` is the identical copy that stays. Without it in place, this one is not deleted.
-    fn delete(&self, sid: u64, id: u64, twin: Option<u64>) -> Reply {
+    /// `count` adds the file to the all-time total, unless that is turned off in Settings.
+    fn delete(&self, sid: u64, id: u64, twin: Option<u64>, count: bool) -> Reply {
         if twin.is_some_and(|t| t == id || !self.intact(sid, t)) { return Err("The copy you chose to keep has changed or is gone.".into()); }
         let (folder, sure, file) = self.claim(sid, id, |s| *s == State::Here, "That file is already being handled.")?;
         let run = || {
@@ -235,20 +236,20 @@ impl App {
                 self.set(sid, id, State::Gone(bin));
                 if self.remembers(&folder) {
                     let _ = self.memory.forget(&folder, &[name_of(&file.path)]);
-                    self.memory.count(file.size, false);
+                    if count { self.memory.count(file.size, false); }
                 }
                 Ok(Body::Json(json!({ "canUndo": can_undo, "total": self.memory.total() })))
             }
             Err(e) => { self.set(sid, id, State::Here); Err(e) }
         }
     }
-    fn undo(&self, sid: u64, id: u64) -> Reply {
+    fn undo(&self, sid: u64, id: u64, counted: bool) -> Reply {
         let (folder, sure, file) = self.claim(sid, id, |s| matches!(s, State::Gone(Some(_))), "It cannot be put back from here. Check the Recycle Bin.")?;
         let State::Gone(Some(bin)) = &file.state else { unreachable!() };
         match self.recheck(&folder, sure).and_then(|_| shell::restore(bin, &file.path)) {
             Ok(()) => {
                 self.set(sid, id, State::Here);
-                if self.remembers(&folder) { self.memory.count(file.size, true); }
+                if counted && self.remembers(&folder) { self.memory.count(file.size, true); }
                 Ok(Body::Json(json!({ "total": self.memory.total() })))
             }
             Err(e) => { self.set(sid, id, file.state.clone()); Err(e) }
@@ -310,7 +311,7 @@ impl App {
             "pages" => Ok(Body::Json(json!({ "count": shell::pdf_count(self.regular(num("sid"), num("id"))?).map_err(|e| e.message())? }))),
             "open" => self.open(body["path"].as_str().unwrap_or(""), body["sure"] == true),
             "demo" => { demo::fill(&self.ctx.demo_dir); self.open(&self.ctx.demo_dir.to_string_lossy(), false) }
-            "delete" => self.delete(num("sid"), num("id"), body["twin"].as_u64()),
+            "delete" => self.delete(num("sid"), num("id"), body["twin"].as_u64(), body["count"] != false),
             "keep" => self.keep(num("sid"), &body["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<_>>()).unwrap_or_default()),
             "forget" => {
                 let names: Vec<String> = body["names"].as_array().map(|a| a.iter().filter_map(|n| Some(n.as_str()?.to_string())).collect()).unwrap_or_default();
@@ -321,7 +322,7 @@ impl App {
             "twins_stop" => { self.twins.stop(); Ok(Body::Json(json!({}))) }
             "bin" => self.bin(),
             "bin_empty" => self.empty_bin(),
-            "undo" => self.undo(num("sid"), num("id")),
+            "undo" => self.undo(num("sid"), num("id"), body["count"] != false),
             "reveal" => { shell::reveal(&self.find(num("sid"), num("id"))?.1.path); Ok(Body::Json(json!({}))) }
             _ => Err("Not found".into()),
         }

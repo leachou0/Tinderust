@@ -57,6 +57,11 @@ const WORDS = { tr: {
   'Opens in your browser': 'Tarayıcında açılır',
   'More to come...': 'Yenileri yolda...',
   'Top bar': 'Üst çubuk', 'Choose what is shown above your files. This hides only buttons, never files.': 'Dosyalarının üstünde nelerin görüneceğini seç. Yalnızca düğmeler gizlenir, dosyalar asla gizlenmez.', 'Search and filters': 'Arama ve filtreler', 'Tools': 'Araçlar', 'When this is off, click a type again to see all files.': 'Bu kapalıyken tüm dosyaları görmek için türe yeniden tıkla.', 'When this is off, Ctrl+F is off too.': 'Bu kapalıyken Ctrl+F de kapalıdır.', 'Ctrl+click on the files below always works.': 'Aşağıdaki dosyalara Ctrl ile tıklamak her zaman çalışır.',
+  // Statistics
+  'Statistics': 'İstatistikler',
+  'Changes apply right away. Everything stays on this computer.': 'Değişiklikler hemen uygulanır. Her şey bu bilgisayarda kalır.',
+  'All-time total (Recommended)': 'Tüm zamanların toplamı (Önerilir)',
+  'Adds up the size of every file you delete and shows it in the left column. While this is off, nothing is added. Your total so far is kept.': 'Sildiğin her dosyanın boyutunu toplar ve sol sütunda gösterir. Kapalıyken hiçbir şey eklenmez. Şimdiye kadarki toplamın saklanır.',
   // Recycle Bin
   'Empty Recycle Bin': 'Kutuyu boşalt',
   'Recycle Bin is empty': 'Kutu boş',
@@ -157,6 +162,11 @@ const WORDS = { tr: {
   'Opens in your browser': 'S’ouvre dans votre navigateur',
   'More to come...': 'D’autres à venir...',
   'Top bar': 'Barre du haut', 'Choose what is shown above your files. This hides only buttons, never files.': 'Choisissez ce qui s’affiche au-dessus de vos fichiers. Seuls les boutons sont masqués, jamais les fichiers.', 'Search and filters': 'Recherche et filtres', 'Tools': 'Outils', 'When this is off, click a type again to see all files.': 'Si ce bouton est désactivé, cliquez à nouveau sur un type pour revoir tous les fichiers.', 'When this is off, Ctrl+F is off too.': 'Si la recherche est désactivée, Ctrl+F l’est aussi.', 'Ctrl+click on the files below always works.': 'Ctrl+clic sur les fichiers en bas fonctionne dans tous les cas.',
+  // Statistics
+  'Statistics': 'Statistiques',
+  'Changes apply right away. Everything stays on this computer.': 'Les changements s’appliquent aussitôt. Tout reste sur cet ordinateur.',
+  'All-time total (Recommended)': 'Total général (Recommandé)',
+  'Adds up the size of every file you delete and shows it in the left column. While this is off, nothing is added. Your total so far is kept.': 'Additionne la taille de chaque fichier supprimé et l’affiche dans la colonne de gauche. Si cette option est désactivée, rien n’est ajouté. Votre total actuel est conservé.',
   // Recycle Bin
   'Empty Recycle Bin': 'Vider la corbeille',
   'Recycle Bin is empty': 'La corbeille est vide',
@@ -259,6 +269,11 @@ const WORDS = { tr: {
   'Opens in your browser': 'Se abre en tu navegador',
   'More to come...': 'Pronto habrá más...',
   'Top bar': 'Barra superior', 'Choose what is shown above your files. This hides only buttons, never files.': 'Elige lo que se muestra encima de tus archivos. Solo se ocultan botones, nunca archivos.', 'Search and filters': 'Búsqueda y filtros', 'Tools': 'Herramientas', 'When this is off, click a type again to see all files.': 'Si está desactivado, haz clic otra vez en un tipo para ver todos los archivos.', 'When this is off, Ctrl+F is off too.': 'Si está desactivada, Ctrl+F tampoco funciona.', 'Ctrl+click on the files below always works.': 'Ctrl+clic en los archivos de abajo funciona siempre.',
+  // Statistics
+  'Statistics': 'Estadísticas',
+  'Changes apply right away. Everything stays on this computer.': 'Los cambios se aplican al instante. Todo se queda en este equipo.',
+  'All-time total (Recommended)': 'Total histórico (Recomendado)',
+  'Adds up the size of every file you delete and shows it in the left column. While this is off, nothing is added. Your total so far is kept.': 'Suma el tamaño de cada archivo que borras y lo muestra en la columna izquierda. Si está desactivado, no se suma nada. Tu total hasta ahora se conserva.',
   // Recycle Bin
   'Empty Recycle Bin': 'Vaciar la papelera',
   'Recycle Bin is empty': 'Papelera vacía',

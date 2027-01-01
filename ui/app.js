@@ -23,6 +23,7 @@ const ICONS = {
   settings: '<path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.8l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.8v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3Z"/>',
   sliders: '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/>',
+  chart: '<path d="M4 20h16M7 16v-5m5 5V5m5 11V8"/>',
   topbar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v1.5m0 15V21m9-9h-1.5m-15 0H3m15.4-6.4-1.1 1.1M6.7 17.3l-1.1 1.1m12.8 0-1.1-1.1M6.7 6.7 5.6 5.6"/>',
   keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01m3.65 0h.01m3.65 0h.01m3.65 0h.01M8 14h8"/>',
@@ -92,7 +93,7 @@ let demoPath = null;
 let added = JSON.parse(localStorage.getItem('added') || '[]');
 let locked = false;       // true while an undo is running
 const silent = { video: true, audio: false }; // videos start silent until the user turns sound on
-const prefs = { practice: true, hide: '', volume: 1, strip: 115, updates: true, remember: true, bar: '' }; // hide: preview types that are off, such as 'pdf,word'; bar: buttons that are off, such as 'video,twins'; volume 0 to 1, strip height in pixels
+const prefs = { practice: true, hide: '', volume: 1, strip: 115, updates: true, remember: true, total: true, bar: '' }; // hide: preview types that are off, such as 'pdf,word'; bar: buttons that are off, such as 'video,twins'; volume 0 to 1, strip height in pixels
 try {
   const saved = JSON.parse(localStorage.getItem('prefs')) ?? {};
   for (const name in prefs) if (typeof saved[name] === typeof prefs[name]) prefs[name] = saved[name];
@@ -183,7 +184,7 @@ function drawTally() {
   $('freed').textContent = deleted.length ? size(sum(deleted.map((h) => h.file))) : `0 ${t('MB')}`;
   $('tally-deleted').textContent = t('{n} deleted', { n: many(deleted.length) });
   $('tally-kept').textContent = t('{n} kept', { n: many(past.length - deleted.length) });
-  $('all-time').hidden = !total.files;
+  $('all-time').hidden = !prefs.total || !total.files;
   $('all-time').textContent = t('{size} in total', { size: size(total.bytes) });
   $('all-time').title = plural(total.files, '{n} file moved to the Recycle Bin since you started', '{n} files moved to the Recycle Bin since you started');
   $('sorted').style.transform = `scaleX(${session ? session.history.length / Math.max(1, session.history.length + session.queue.length) : 0})`;
@@ -936,7 +937,8 @@ async function remove(entry) {
   const { file, home, sid, batch } = entry;
   if (entry.stopped) return 'stopped';
   try {
-    const reply = await call('delete', { sid, id: file.id, twin: entry.twin });
+    entry.count = prefs.total; // an undo takes off only what was counted
+    const reply = await call('delete', { sid, id: file.id, twin: entry.twin, count: entry.count });
     total = reply.total;
     drawTally();
     checkBin();
@@ -963,7 +965,7 @@ async function putBack(entry) {
     entry.stopped = true;
     const done = await entry.request;
     if (!done) return false;
-    if (done === true) total = (await call('undo', { sid: entry.sid, id: entry.file.id })).total;
+    if (done === true) total = (await call('undo', { sid: entry.sid, id: entry.file.id, count: entry.count })).total;
     checkBin();
   }
   entry.home.history = entry.home.history.filter((h) => h !== entry);
@@ -1118,7 +1120,8 @@ $('reveal').onclick = () => { const f = current(); if (f) call('reveal', { sid: 
 
 // ---- Settings ----
 const settings = $('settings');
-function openSettings() { settings.showModal(); pageFlow(settings.querySelector('nav [aria-current=true]').parentElement, 'open'); }
+const markPage = () => pageFlow(settings.querySelector('nav [aria-current=true]').parentElement, 'open');
+function openSettings() { settings.showModal(); markPage(); }
 const pageFlow = makeFlow(settings.querySelector('nav'));
 $('open-settings').onclick = openSettings;
 $('close-settings').onclick = () => settings.close();
@@ -1196,6 +1199,8 @@ for (const [id, part] of Object.entries(BAR)) $(id).append(...Object.entries(par
   return el('label', {}, el('span', {}, el('b', { textContent: label }), ...(hint ? [el('small', { textContent: hint })] : [])), input);
 }));
 showBar();
+$('show-total').checked = prefs.total;
+$('show-total').onchange = (e) => { prefs.total = e.target.checked; savePrefs(); drawTally(); };
 $('show-remember').checked = prefs.remember;
 $('show-remember').onchange = (e) => {
   prefs.remember = e.target.checked;
@@ -1362,7 +1367,7 @@ $('edges').append(...['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((edge) => 
   return strip;
 }));
 let resizing;
-addEventListener('resize', () => { menu.hidePopover(); if (!strip.offsetHeight) stopPicking(); cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => { if (!$('deck').hidden) drawBars(queued()); }); });
+addEventListener('resize', () => { menu.hidePopover(); if (!strip.offsetHeight) stopPicking(); cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => { if (!$('deck').hidden) drawBars(queued()); if (settings.open) markPage(); }); });
 const scrollPage = (by) => topCard()?.querySelector('.reader')?.scrollBy({ top: by, behavior: calm.matches ? 'auto' : 'smooth' });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('keydown', (e) => {

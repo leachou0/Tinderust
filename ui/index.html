@@ -105,6 +105,7 @@
     <div class="folder"><button data-page="appearance" autofocus aria-current="true"><svg data-icon="sun"></svg><b>Appearance</b></button></div>
     <div class="folder"><button data-page="preferences" aria-current="false"><svg data-icon="sliders"></svg><b>Preferences</b></button></div>
     <div class="folder"><button data-page="topbar" aria-current="false"><svg data-icon="topbar"></svg><b>Top bar</b></button></div>
+    <div class="folder"><button data-page="statistics" aria-current="false"><svg data-icon="chart"></svg><b>Statistics</b></button></div>
     <div class="folder"><button data-page="keyboard" aria-current="false"><svg data-icon="keyboard"></svg><b>Keyboard</b></button></div>
     <div class="folder"><button data-page="language" aria-current="false"><svg data-icon="globe"></svg><b>Language</b></button></div>
     <div class="folder last"><button data-page="about" aria-current="false"><svg data-icon="info"></svg><b>About</b></button></div>
@@ -132,6 +133,11 @@
     <fieldset><legend>File types</legend><div class="box types list" id="bar-types"></div></fieldset>
     <fieldset><legend>Search and filters</legend><div class="box types list" id="bar-filters"></div></fieldset>
     <fieldset><legend>Tools</legend><div class="box types list" id="bar-tools"></div></fieldset>
+  </section>
+  <section class="page" id="page-statistics" hidden>
+    <h1>Statistics</h1><p>Changes apply right away. Everything stays on this computer.</p>
+    <label class="box option"><span><b>All-time total (Recommended)</b><small id="total-hint">Adds up the size of every file you delete and shows it in the left column. While this is off, nothing is added. Your total so far is kept.</small></span>
+      <input id="show-total" type="checkbox" role="switch" aria-describedby="total-hint"></label>
   </section>
   <section class="page" id="page-keyboard" hidden>
     <h1>Keyboard</h1><p>These work while a file is on screen.</p>

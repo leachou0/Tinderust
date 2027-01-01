@@ -84,7 +84,10 @@ mod tests {
         first.keep(folder, &[("a.txt".into(), 5, 100), ("şu.txt".into(), 6, 200)]).unwrap();
         first.count(10, false); first.count(7, false); first.count(10, true);
         let second = Memory::new(&dir);
-        let kept = second.kept(Path::new(r"c:\users\ME\downloads"));
+        // Linux tells capital and small letters apart.
+        let other = second.kept(Path::new(r"c:\users\ME\downloads"));
+        assert_eq!(other("a.txt", 5, 100), !cfg!(target_os = "linux"));
+        let kept = second.kept(folder);
         assert!(kept("a.txt", 5, 100) && kept("şu.txt", 6, 200));
         assert!(!kept("a.txt", 5, 101) && !kept("a.txt", 4, 100) && !kept("b.txt", 5, 100), "a changed file must come up again");
         assert!(!second.kept(Path::new(r"C:\other"))("a.txt", 5, 100));

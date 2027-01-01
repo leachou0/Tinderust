@@ -10,14 +10,19 @@ concurrency:
   cancel-in-progress: true
 jobs:
   mac:
-    runs-on: macos-latest
-    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.101.0 --profile minimal -t aarch64-apple-darwin -t x86_64-apple-darwin && rustup default 1.101.0
       - name: Tests
         run: cargo test --locked
       - name: Package
+        if: success() || failure()
         run: package/mac.sh
       - name: Check the window
         if: success() || failure()
@@ -30,7 +35,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mac
+          name: ${{ matrix.os }}
           path: |
             target/Tinderust.dmg
             target/check
@@ -48,13 +53,14 @@ jobs:
       - name: Tests
         run: xvfb-run -a dbus-run-session cargo test --locked
       - name: Test package
+        if: success() || failure()
         run: package/linux.sh --features testing && mkdir -p target/out && mv target/Tinderust.AppImage target/out/Check.AppImage
       - name: Check the window
         if: success() || failure()
         run: xvfb-run -a -s "-screen 0 1400x950x24" dbus-run-session bash -c "openbox & sleep 1; APPIMAGE_EXTRACT_AND_RUN=1 package/check.sh $PWD/target/out/Check.AppImage ubuntu"
       - name: Package
         if: success() || failure()
-        run: package/linux.sh && mv target/Tinderust.AppImage target/out/
+        run: package/linux.sh && mkdir -p target/out && mv target/Tinderust.AppImage target/out/
       - uses: actions/upload-artifact@v4
         if: always()
         with:

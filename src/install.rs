@@ -1,5 +1,5 @@
 //! Installs Tinderust for the current user, and removes it again. Needs no administrator rights.
-use crate::{shell::known_folder, update};
+use crate::{sys::known_folder, update};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};

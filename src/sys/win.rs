@@ -1,6 +1,9 @@
 //! Everything that talks to Windows: Recycle Bin, folder picker, thumbnails, PDF pages.
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
+use super::Layout;
+use tao::{dpi::PhysicalSize, event_loop::{EventLoop, EventLoopBuilder}, platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows}, window::{Icon, Window, WindowBuilder}};
+use wry::{WebView, WebViewBuilder};
 use windows::Win32::Foundation::{CloseHandle, FreeLibrary, E_ABORT, ERROR_CANCELLED, HWND, SIZE};
 use windows::Win32::Graphics::Gdi::{DeleteObject, HPALETTE};
 use windows::Win32::Graphics::Imaging::*;
@@ -51,6 +54,39 @@ pub fn known_folder(id: &GUID) -> Option<PathBuf> {
         CoTaskMemFree(Some(p.0 as _));
         s.map(PathBuf::from)
     }
+}
+
+/// What is where on this PC.
+pub fn layout(data_dir: &Path, real: fn(PathBuf) -> PathBuf) -> Layout {
+    let places = [
+        ("Downloads", &FOLDERID_Downloads), ("Pictures", &FOLDERID_Pictures), ("Videos", &FOLDERID_Videos),
+        ("Music", &FOLDERID_Music), ("Desktop", &FOLDERID_Desktop), ("Documents", &FOLDERID_Documents),
+    ].into_iter().filter_map(|(n, id)| Some((n, real(known_folder(id)?)))).collect();
+    let home = real(known_folder(&FOLDERID_Profile).expect("no user folder"));
+    let mut protected: Vec<PathBuf> = [
+        &FOLDERID_Windows, &FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86, &FOLDERID_ProgramData,
+    ].into_iter().filter_map(known_folder).map(real).collect();
+    let mut careful: Vec<PathBuf> = [&FOLDERID_LocalAppData, &FOLDERID_RoamingAppData].into_iter().filter_map(known_folder).map(real).collect();
+    // Windows keeps its own data in here, such as saved passwords and keys.
+    protected.extend(careful.iter().map(|d| real(d.join("Microsoft"))));
+    protected.push(real(data_dir.to_path_buf()));
+    careful.push(home.join("AppData"));
+    Layout { home, places, protected, careful }
+}
+/// The folder where apps keep their data.
+pub fn data_base() -> Option<PathBuf> { known_folder(&FOLDERID_LocalAppData) }
+/// The program file an update replaces.
+pub fn program() -> Option<PathBuf> { std::env::current_exe().ok() }
+pub fn make_program(_: &Path) -> std::io::Result<()> { Ok(()) }
+/// Private files and online-only cloud files are left out of every list.
+pub fn is_private(m: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    // Hidden, system, offline, recall on open, recall on data access.
+    m.file_attributes() & (0x2 | 0x4 | 0x1000 | 0x40000 | 0x400000) != 0
+}
+pub fn alert(text: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Tinderust"), MB_ICONERROR); }
 }
 
 fn shell_item<T: windows::core::Interface>(path: &Path) -> WinResult<T> {
@@ -137,10 +173,10 @@ pub fn recycle(path: &Path) -> Result<Option<PathBuf>, String> {
 
 /// Number of items and bytes in the Recycle Bin, on all drives together.
 #[cfg(not(feature = "testing"))]
-pub fn bin_size(_: &[PathBuf]) -> Result<(u64, u64), String> {
+pub fn bin_size(_: &[PathBuf]) -> Result<Option<(u64, u64)>, String> {
     let mut info = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
     unsafe { SHQueryRecycleBinW(None, &mut info) }.map_err(|e| e.message())?;
-    Ok((info.i64NumItems.max(0) as u64, info.i64Size.max(0) as u64))
+    Ok(Some((info.i64NumItems.max(0) as u64, info.i64Size.max(0) as u64)))
 }
 /// Deletes everything in the Recycle Bin for good, on all drives. The page asks first.
 #[cfg(not(feature = "testing"))]
@@ -153,13 +189,13 @@ pub fn empty_bin(_: &[PathBuf]) -> Result<(), String> {
 #[cfg(feature = "testing")]
 static MADE_UP: Mutex<Option<(u64, u64)>> = Mutex::new(None);
 #[cfg(feature = "testing")]
-pub fn bin_size(own: &[PathBuf]) -> Result<(u64, u64), String> {
+pub fn bin_size(own: &[PathBuf]) -> Result<Option<(u64, u64)>, String> {
     let (items, bytes) = *MADE_UP.lock().unwrap().get_or_insert_with(|| {
         let text = crate::update::test_setting("BIN").unwrap_or_default();
         text.split_once(',').and_then(|(n, b)| Some((n.parse().ok()?, b.parse().ok()?))).unwrap_or_default()
     });
     let sizes: Vec<u64> = own.iter().filter_map(|p| Some(std::fs::metadata(p).ok()?.len())).collect();
-    Ok((items + sizes.len() as u64, bytes + sizes.iter().sum::<u64>()))
+    Ok(Some((items + sizes.len() as u64, bytes + sizes.iter().sum::<u64>())))
 }
 #[cfg(feature = "testing")]
 pub fn empty_bin(own: &[PathBuf]) -> Result<(), String> {
@@ -453,6 +489,43 @@ pub fn wait_for(process: u32) {
         WaitForSingleObject(handle, 8000);
         let _ = CloseHandle(handle);
     }
+}
+
+// ---- The window ----
+pub const NO_WEBVIEW: &str = "Microsoft Edge WebView2 could not start. It comes with Windows 11 and can be reinstalled from Microsoft.";
+pub fn event_loop() -> EventLoop<String> { EventLoopBuilder::<String>::with_user_event().build() }
+pub fn dress(builder: WindowBuilder) -> WindowBuilder {
+    builder
+        .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(16, 16))).ok())
+        .with_taskbar_icon(Icon::from_resource(1, Some(PhysicalSize::new(256, 256))).ok())
+        .with_decorations(false).with_undecorated_shadow(true).with_visible(false)
+}
+pub fn owner(window: &Window) -> isize { window.hwnd() as isize }
+pub fn put_page(page: WebViewBuilder, window: &Window) -> wry::Result<WebView> { page.build(window) }
+pub fn round_corners(window: &Window) {
+    use windows::Win32::{Foundation::HWND, Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute}};
+    let round = DWMWCP_ROUND;
+    unsafe { let _ = DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, size_of_val(&round) as u32); }
+}
+/// Windows 11 draws a thin grey line around the window. Giving it the page's own color makes it disappear.
+pub fn color_edge(window: &Window, (r, g, b): (u8, u8, u8)) {
+    use windows::Win32::{Foundation::{COLORREF, HWND}, Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute}};
+    let edge = COLORREF(u32::from_le_bytes([r, g, b, 0]));
+    unsafe { let _ = DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_BORDER_COLOR, &edge as *const _ as _, size_of_val(&edge) as u32); }
+}
+/// Shows the new window only once its color is painted. Windows fills it with white before that, and
+/// its opening fade would show that white, so the window stays cloaked for that moment.
+pub fn appear(window: &Window) {
+    use windows::Win32::{Foundation::HWND, Graphics::{Dwm::{DWMWA_CLOAK, DwmFlush, DwmSetWindowAttribute}, Gdi::{RDW_ERASE, RDW_ERASENOW, RDW_INVALIDATE, RedrawWindow}}};
+    let handle = HWND(window.hwnd() as _);
+    let cloak = |on: i32| unsafe { let _ = DwmSetWindowAttribute(handle, DWMWA_CLOAK, &on as *const _ as _, size_of_val(&on) as u32); };
+    cloak(1);
+    window.set_visible(true);
+    unsafe {
+        let _ = RedrawWindow(Some(handle), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW);
+        let _ = DwmFlush();
+    }
+    cloak(0);
 }
 
 #[cfg(test)]

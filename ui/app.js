@@ -72,7 +72,7 @@ const MONTH = 30.4 * 24 * 60 * 60 * 1000;
 const SMART = {
   old: ['Older than 6 months', 'Not changed in the last 6 months', (f) => Date.now() - f.mtime > 6 * MONTH],
   big: ['Over 100 MB', 'Files larger than 100 MB', (f) => f.size > 100e6],
-  setup: ['Old installers', 'Setup files older than 30 days', (f) => Date.now() - f.mtime > MONTH && (/\.(msi|msix|msixbundle|appx|appxbundle)$/i.test(f.name) || /(setup|install|kurulum).*\.exe$/i.test(f.name))],
+  setup: ['Old installers', 'Setup files older than 30 days', (f) => Date.now() - f.mtime > MONTH && (/\.(msi|msix|msixbundle|appx|appxbundle|dmg|pkg|deb|rpm|appimage)$/i.test(f.name) || /(setup|install|kurulum).*\.exe$/i.test(f.name))],
 };
 /** Text without accents and capital letters, so "sarki" finds "Şarkı". */
 const plainText = (text) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ı', 'i');
@@ -160,7 +160,7 @@ const chosen = (path) => (heading ? heading.path === path : Boolean(session && p
 function folderRow({ label, path, count: total, symbol, onclick, onforget }) {
   const state = path && opened.get(path);
   const amount = state ? state.queue.length : total;
-  const button = el('button', { title: path || label, onclick }, icon(symbol), el('b', { textContent: label }), el('i', { textContent: amount === undefined ? '' : many(amount) }));
+  const button = el('button', { title: path || label, onclick }, icon(symbol), el('b', { textContent: label }), el('i', { textContent: amount == null ? '' : many(amount) }));
   button.setAttribute('aria-current', String(chosen(path)));
   const row = el('div', { className: 'folder' }, button);
   if (onforget) {
@@ -193,9 +193,9 @@ function drawTally() {
 }
 // ---- Recycle Bin ----
 let emptying = false, binTimer;
-let bin = null; // { items, bytes } for everything in it, null until Windows has answered
+let bin = null; // { items, bytes } for everything in it, null until the system has answered. Both are null when it does not say.
 function drawBin() {
-  const none = bin && !bin.items;
+  const none = bin?.items === 0;
   $('empty-bin').disabled = emptying || !bin || none;
   $('empty-bin').lastElementChild.textContent = t(emptying ? 'Emptying...' : none ? 'Recycle Bin is empty' : 'Empty Recycle Bin');
   $('empty-bin').title = bin?.items ? plural(bin.items, '{n} item, {size}', '{n} items, {size}', { size: size(bin.bytes) }) : '';
@@ -211,10 +211,10 @@ $('empty-bin').onclick = async () => {
   await Promise.all([...opened.values()].flatMap((s) => s.history.map((h) => h.request)));
   try { bin = await call('bin'); } catch (e) { return toast(e.message); }
   drawBin();
-  if (!bin.items || emptying || document.querySelector('dialog[open]')) return;
+  if (bin.items === 0 || emptying || document.querySelector('dialog[open]')) return;
   const sure = await ask({
     title: t('Empty the Recycle Bin?'), yes: t('Empty Recycle Bin'), note: false,
-    text: plural(bin.items, '{n} item, {size}, will be deleted for good. This is everything in the bin, also what you deleted outside Tinderust. You cannot undo this.', '{n} items, {size}, will be deleted for good. This is everything in the bin, also what you deleted outside Tinderust. You cannot undo this.', { size: size(bin.bytes) }),
+    text: bin.items === null ? t('Everything in the bin will be deleted for good, also what you deleted outside Tinderust. You cannot undo this.') : plural(bin.items, '{n} item, {size}, will be deleted for good. This is everything in the bin, also what you deleted outside Tinderust. You cannot undo this.', '{n} items, {size}, will be deleted for good. This is everything in the bin, also what you deleted outside Tinderust. You cannot undo this.', { size: size(bin.bytes) }),
   });
   if (!sure) return;
   emptying = true;
@@ -224,7 +224,7 @@ $('empty-bin').onclick = async () => {
     bin = left;
     const lost = new Set(gone.map(String));
     for (const entry of [...opened.values()].flatMap((s) => s.history)) if (entry.action === 'delete' && lost.has(`${entry.sid},${entry.file.id}`)) entry.gone = true;
-    toast(left.items ? plural(left.items, '{n} item is still in the Recycle Bin. Another program may be using it.', '{n} items are still in the Recycle Bin. Another program may be using them.') : t('Recycle Bin emptied, {size} freed.', { size: size(freed) }));
+    toast(left.items ? plural(left.items, '{n} item is still in the Recycle Bin. Another program may be using it.', '{n} items are still in the Recycle Bin. Another program may be using them.') : freed === null ? t('Recycle Bin emptied.') : t('Recycle Bin emptied, {size} freed.', { size: size(freed) }));
   } catch (e) { toast(e.message); }
   emptying = false;
   drawBin(); drawTally();
@@ -298,6 +298,7 @@ function enter() {
   shown = session;
   $('folder-name').textContent = titleOf(session);
   $('search').value = session.query;
+  if (SYSTEM === 'mac' && !seen().includes(session.path)) localStorage.setItem('seen', JSON.stringify([...seen(), session.path].slice(-50)));
   $('folder-name').title = session.path;
   render();
 }
@@ -573,7 +574,7 @@ function tile(file) {
   const owner = session;
   const button = el('button', { title: file.name, onclick: (e) => {
     if (locked || session !== owner) return;
-    if (picking || e.ctrlKey || e.shiftKey) return pickTile(file, e.shiftKey);
+    if (picking || withCtrl(e) || e.shiftKey) return pickTile(file, e.shiftKey);
     session.at = file;
     button.blur();
     render();
@@ -1142,7 +1143,7 @@ function setLook(change, fade = true) {
   Object.assign(look, change);
   localStorage.setItem('look', JSON.stringify(look));
   const paintLook = () => { applyLook(); player?.draw(); };
-  if (fade && !calm.matches) document.startViewTransition(paintLook); else paintLook();
+  if (fade && !calm.matches && document.startViewTransition) document.startViewTransition(paintLook); else paintLook();
 }
 systemDark.onchange = () => { if (look.mode === 'system') setLook({}); };
 function showPractice() { $('practice-title').hidden = $('practice').hidden = !prefs.practice; drawColumn(); }
@@ -1226,7 +1227,7 @@ function drawWords() {
   translatePage();
   drawBin();
   $('order-now').textContent = t(ORDERS[$('order').value]);
-  if (update.state) showUpdate(update.state, update.state === 'offer' ? t('Version {version} is ready.', { version: update.version }) : $('update-text').textContent);
+  if (update.state) showUpdate(update.state, update.state === 'offer' ? offerText() : $('update-text').textContent);
   $('check-updates').textContent = t('Check for updates');
   tiles.clear();
   if (session) $('folder-name').textContent = titleOf(session);
@@ -1264,7 +1265,7 @@ settings.addEventListener('wheel', (e) => {
 }, { passive: true });
 settings.addEventListener('keydown', (e) => {
   const page = openPage(), step = { ArrowDown: 90, ArrowUp: -90, PageDown: page.clientHeight * .9, PageUp: page.clientHeight * -.9, Home: -page.scrollHeight, End: page.scrollHeight }[e.key];
-  if (!step || e.ctrlKey || e.altKey || e.target.matches('input:not([type=checkbox])')) return; // the theme choices use the arrow keys themselves
+  if (!step || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input:not([type=checkbox])')) return; // the theme choices use the arrow keys themselves
   e.preventDefault();
   page.scrollBy({ top: step, behavior: calm.matches || e.repeat ? 'auto' : 'smooth' });
 });
@@ -1282,9 +1283,11 @@ function showUpdate(state, text) {
   $('update').dataset.state = state;
   $('update-title').textContent = t({ offer: 'Update available', loading: 'Downloading', restarting: 'Restarting', failed: 'Update failed', blocked: 'Update failed' }[state]);
   $('update-text').textContent = text;
-  $('update-now').textContent = t({ failed: 'Try again', blocked: 'Download' }[state] ?? 'Update now');
+  $('update-now').textContent = t({ failed: 'Try again', blocked: 'Download' }[state] ?? (update.manual ? 'Download' : 'Update now'));
   $('update-now').disabled = $('update-later').disabled = state === 'loading' || state === 'restarting';
 }
+/** A Mac app, or a copy that cannot replace its own file, sends the user to the website instead. */
+const offerText = () => t(update.manual ? 'Version {version} is ready on the website.' : 'Version {version} is ready.', { version: update.version });
 const putOff = () => { try { const later = JSON.parse(localStorage.getItem('later')); return later.version === update.version && Date.now() < later.until; } catch { return false; } };
 /** Looks for a newer version. Without `asked`, it stays silent unless there is one to offer. */
 async function checkUpdates(asked = false) {
@@ -1293,10 +1296,11 @@ async function checkUpdates(asked = false) {
   button.disabled = true;
   if (asked) button.textContent = t('Checking');
   try {
-    const { version } = await call('update_check');
+    const { version, manual } = await call('update_check');
     if (update.state && update.state !== 'offer') return; // the user pressed Update now in the meantime
     update.version = version;
-    if (update.version && (asked || !putOff())) showUpdate('offer', t('Version {version} is ready.', { version: update.version }));
+    update.manual = manual;
+    if (update.version && (asked || !putOff())) showUpdate('offer', offerText());
     if (asked && update.version) settings.close();
     if (asked) $('version').textContent = thisVersion;
     button.textContent = t(asked && !update.version ? 'You have the latest version' : 'Check for updates');
@@ -1304,7 +1308,7 @@ async function checkUpdates(asked = false) {
   finally { button.disabled = false; }
 }
 async function runUpdate() {
-  if (update.state === 'blocked') return tell('release');
+  if (update.state === 'blocked' || update.manual) return tell('release');
   showUpdate('loading', t('Version {version}. You can keep going.', { version: update.version }));
   const draw = (done) => { $('update-bar').style.transform = `scaleX(${done})`; };
   draw(0);
@@ -1360,6 +1364,13 @@ setInterval(() => { if (prefs.updates) checkUpdates(); }, LATER / 4);
 
 checkBin(0);
 call('about').then(({ version, total: all }) => { total = all; drawColumn(); $('version').textContent = thisVersion = `Tinderust ${version}`; }).catch(() => {});
+if (SYSTEM !== 'windows') {
+  // Only Windows understands app-region in the style sheet. Here the page says itself when the window should move.
+  const bar = (e) => !e.button && e.target.closest('.brand, .handle, #welcome') && !e.target.closest('button, input, label, a, dialog');
+  addEventListener('mousedown', (e) => { if (bar(e) && e.detail === 1) { e.preventDefault(); tell('drag'); } });
+  addEventListener('dblclick', (e) => { if (bar(e) && !e.target.closest('#welcome')) tell('maximize'); });
+}
+if (SYSTEM === 'mac') for (const key of document.querySelectorAll('kbd')) if (key.textContent === 'Ctrl') key.textContent = '⌘';
 for (const b of document.querySelectorAll('[data-window]')) b.onclick = () => tell(b.dataset.window);
 $('edges').append(...['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'].map((edge) => {
   const strip = el('div', { onpointerdown: (e) => { if (!e.button) tell(`resize:${edge}`); } });
@@ -1372,13 +1383,13 @@ const scrollPage = (by) => topCard()?.querySelector('.reader')?.scrollBy({ top: 
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('keydown', (e) => {
   if (settings.open || $('warning').open) return; // nothing behind an open window reacts to keys
-  if (e.ctrlKey && e.key === ',') { e.preventDefault(); openSettings(); return; }
+  if (withCtrl(e) && e.key === ',') { e.preventDefault(); openSettings(); return; }
   if (document.querySelector(':popover-open')) return;
-  if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); if (!$('deck').hidden && !picking && inBar('search')) $('search').select(); return; }
+  if (withCtrl(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); if (!$('deck').hidden && !picking && inBar('search')) $('search').select(); return; }
   if (e.target.matches?.('input[type=text]')) return; // while typing, every key belongs to the text
   if (e.key === 'Escape') { if (picking) stopPicking(); else if (!$('twins').hidden) render(); return; }
-  if (e.altKey || e.metaKey || e.shiftKey) return;
-  if (e.ctrlKey) { if (e.key.toLowerCase() === 'z' && !e.repeat) { e.preventDefault(); undo(); } return; }
+  if (e.altKey || e.shiftKey || (SYSTEM === 'mac' ? e.ctrlKey : e.metaKey)) return;
+  if (withCtrl(e)) { if (e.key.toLowerCase() === 'z' && !e.repeat) { e.preventDefault(); undo(); } return; }
   if ($('deck').hidden) return;
   if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); if (player) player.seekBy(e.key === 'ArrowUp' ? 5 : -5); else scrollPage(e.key === 'ArrowUp' ? -120 : 120); return; }
   if (e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); scrollPage((e.key === 'PageUp' ? -1 : 1) * ($('stack').querySelector('.card:not(.leaving) .reader')?.clientHeight ?? 0)); return; }
@@ -1394,5 +1405,7 @@ addEventListener('keyup', (e) => { if (e.key === ' ' && player && !settings.open
 show('welcome');
 showPractice();
 translatePage();
-const loadPlaces = () => call('places', { remember: prefs.remember }).then((found) => { places = found; drawColumn(); });
+/** A Mac asks the user before an app may look into some folders. So there, only folders opened before are counted at the start. */
+const seen = () => (SYSTEM === 'mac' ? JSON.parse(localStorage.getItem('seen') ?? '[]') : null);
+const loadPlaces = () => call('places', { remember: prefs.remember, seen: seen() }).then((found) => { places = found; drawColumn(); });
 loadPlaces().then(resume).catch((e) => toast(e.message));

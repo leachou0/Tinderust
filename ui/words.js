@@ -106,6 +106,15 @@ const WORDS = { tr: {
   'Desktop shortcut': 'Masaüstü kısayolu', 'Update': 'Güncelle', 'Install': 'Kur', 'Installing': 'Kuruluyor', 'Tinderust was removed': 'Tinderust kaldırıldı', 'You can close this window.': 'Bu pencereyi kapatabilirsin.',
   'Windows did not say where apps go.': 'Windows uygulamaların yerini bildirmedi.', 'The setup file could not be read. {why}': 'Kurulum dosyası okunamadı. {why}', 'The program could not be copied. {why}': 'Program kopyalanamadı. {why}', 'There is no Start menu folder.': 'Başlat menüsü klasörü yok.',
   'The Start menu shortcut could not be made. {why}': 'Başlat menüsü kısayolu oluşturulamadı. {why}', 'Tinderust could not start. {why}': 'Tinderust başlatılamadı. {why}', 'This copy of Tinderust was not installed. Delete its file to remove it.': 'Tinderust\'ın bu kopyası kurulmamış. Kaldırmak için dosyasını sil.',
+  // Mac and Linux
+  'Only folders inside your own user folder can be opened.': 'Yalnızca kendi kullanıcı klasörünün içindeki klasörler açılabilir.',
+  'Only folders on the same drive as your user folder can be opened. Files deleted from other drives may skip the Recycle Bin.': 'Yalnızca kullanıcı klasörünle aynı sürücüdeki klasörler açılabilir. Diğer sürücülerden silinen dosyalar Geri Dönüşüm Kutusuna gitmeyebilir.',
+  'That is the inside of an app or a library. Deleting single files there can break it.': 'Burası bir uygulamanın veya arşivin içi. Orada tek tek dosya silmek onu bozabilir.',
+  'Use a full path, such as /home/you/Downloads.': 'Tam yol kullan, örneğin /home/sen/Downloads.',
+  'Everything in the bin will be deleted for good, also what you deleted outside Tinderust. You cannot undo this.': 'Kutudaki her şey kalıcı olarak silinecek. Tinderust dışında sildiklerin de buna dahil. Bu geri alınamaz.',
+  'Recycle Bin emptied.': 'Geri Dönüşüm Kutusu boşaltıldı.',
+  'macOS did not let Tinderust empty the Trash. Allow it in System Settings, Privacy & Security, Automation, or empty it in Finder.': 'macOS, Tinderust\'ın Çöp Sepeti\'ni boşaltmasına izin vermedi. Sistem Ayarları, Gizlilik ve Güvenlik, Otomasyon bölümünden izin ver veya Finder\'da boşalt.',
+  'Version {version} is ready on the website.': '{version} sürümü web sitesinde hazır.',
 }, fr: {
   // Left column
   'Folders': 'Dossiers', 'Added by you': 'Ajoutés par vous', 'Choose a folder': 'Choisir un dossier', 'Practice': 'Entraînement', 'Demo files': 'Fichiers de démo',
@@ -213,6 +222,15 @@ const WORDS = { tr: {
   'The Start menu shortcut could not be made. {why}': 'Le raccourci du menu Démarrer n’a pas pu être créé. {why}', 'Tinderust could not start. {why}': 'Tinderust n’a pas pu démarrer. {why}', 'This copy of Tinderust was not installed. Delete its file to remove it.': 'Cette copie de Tinderust n’a pas été installée. Supprimez son fichier pour l’enlever.',
   // Sizes
   'KB': 'Ko', 'MB': 'Mo', 'GB': 'Go', 'TB': 'To',
+  // Mac and Linux
+  'Only folders inside your own user folder can be opened.': 'Seuls les dossiers situés dans votre dossier personnel peuvent être ouverts.',
+  'Only folders on the same drive as your user folder can be opened. Files deleted from other drives may skip the Recycle Bin.': 'Seuls les dossiers du même disque que votre dossier personnel peuvent être ouverts. Les fichiers supprimés d’autres disques peuvent ne pas passer par la corbeille.',
+  'That is the inside of an app or a library. Deleting single files there can break it.': 'C’est l’intérieur d’une application ou d’une photothèque. Y supprimer des fichiers peut l’abîmer.',
+  'Use a full path, such as /home/you/Downloads.': 'Utilisez un chemin complet, par exemple /home/vous/Downloads.',
+  'Everything in the bin will be deleted for good, also what you deleted outside Tinderust. You cannot undo this.': 'Tout le contenu de la corbeille sera supprimé définitivement, y compris ce que vous avez supprimé hors de Tinderust. C’est irréversible.',
+  'Recycle Bin emptied.': 'Corbeille vidée.',
+  'macOS did not let Tinderust empty the Trash. Allow it in System Settings, Privacy & Security, Automation, or empty it in Finder.': 'macOS n’a pas laissé Tinderust vider la corbeille. Autorisez-le dans Réglages Système, Confidentialité et sécurité, Automatisation, ou videz-la dans le Finder.',
+  'Version {version} is ready on the website.': 'La version {version} est disponible sur le site.',
 }, es: {
   // Left column
   'Folders': 'Carpetas', 'Added by you': 'Añadidas por ti', 'Choose a folder': 'Elegir una carpeta', 'Practice': 'Práctica', 'Demo files': 'Archivos de prueba',
@@ -318,9 +336,38 @@ const WORDS = { tr: {
   'Desktop shortcut': 'Acceso directo en el escritorio', 'Update': 'Actualizar', 'Install': 'Instalar', 'Installing': 'Instalando', 'Tinderust was removed': 'Tinderust se ha quitado', 'You can close this window.': 'Puedes cerrar esta ventana.',
   'Windows did not say where apps go.': 'Windows no indicó dónde van las aplicaciones.', 'The setup file could not be read. {why}': 'No se pudo leer el archivo de instalación. {why}', 'The program could not be copied. {why}': 'No se pudo copiar el programa. {why}', 'There is no Start menu folder.': 'No existe la carpeta del menú Inicio.',
   'The Start menu shortcut could not be made. {why}': 'No se pudo crear el acceso directo del menú Inicio. {why}', 'Tinderust could not start. {why}': 'Tinderust no pudo iniciarse. {why}', 'This copy of Tinderust was not installed. Delete its file to remove it.': 'Esta copia de Tinderust no se instaló. Borra su archivo para quitarla.',
+  // Mac and Linux
+  'Only folders inside your own user folder can be opened.': 'Solo se pueden abrir carpetas dentro de tu carpeta personal.',
+  'Only folders on the same drive as your user folder can be opened. Files deleted from other drives may skip the Recycle Bin.': 'Solo se pueden abrir carpetas de la misma unidad que tu carpeta personal. Los archivos borrados de otras unidades pueden no pasar por la papelera.',
+  'That is the inside of an app or a library. Deleting single files there can break it.': 'Es el interior de una aplicación o de una fototeca. Borrar archivos sueltos ahí puede estropearla.',
+  'Use a full path, such as /home/you/Downloads.': 'Usa una ruta completa, por ejemplo /home/tu/Downloads.',
+  'Everything in the bin will be deleted for good, also what you deleted outside Tinderust. You cannot undo this.': 'Todo lo que hay en la papelera se borrará para siempre, también lo que borraste fuera de Tinderust. No se puede deshacer.',
+  'Recycle Bin emptied.': 'Papelera vaciada.',
+  'macOS did not let Tinderust empty the Trash. Allow it in System Settings, Privacy & Security, Automation, or empty it in Finder.': 'macOS no dejó que Tinderust vaciara la papelera. Permítelo en Ajustes del Sistema, Privacidad y seguridad, Automatización, o vacíala en el Finder.',
+  'Version {version} is ready on the website.': 'La versión {version} está disponible en el sitio web.',
 } };
 
-/** 'system' follows Windows. */
+/** Which system this runs on: windows, mac or linux. */
+const SYSTEM = /^Mac/.test(navigator.platform) ? 'mac' : /^Win/.test(navigator.platform) ? 'windows' : 'linux';
+document.documentElement.dataset.system = SYSTEM;
+/** The texts are written for Windows. Elsewhere these words take the names that system uses. The order counts. */
+const NAMES = SYSTEM === 'windows' ? {} : {
+  en: [['Same as Windows', 'Same as the system'], ['Recycle Bin', 'Trash'], [/\bthe bin\b/g, 'the Trash']],
+  tr: [['Windows ile aynı', 'Sistemle aynı'], ['Geri Dönüşüm Kutun', 'Çöp Sepetin'], ['Geri Dönüşüm Kutusu', 'Çöp Sepeti'], [/kutuyu boşalt/g, 'çöpü boşalt'], [/Kutuyu boşalt/g, 'Çöpü boşalt'], ['Kutu boş', 'Çöp boş']],
+  fr: [['Comme Windows', 'Comme le système']],
+  es: [['Igual que Windows', 'Igual que el sistema']],
+};
+const named = (text) => {
+  if (SYSTEM === 'windows') return text;
+  for (const [from, to] of NAMES[language] ?? []) text = text.replaceAll(from, to);
+  text = text.replaceAll('Windows', SYSTEM === 'mac' ? 'macOS' : 'Linux');
+  if (SYSTEM === 'mac') text = text.replaceAll('Ctrl+', '⌘').replaceAll('d’AppData', 'de la Bibliothèque').replaceAll('AppData', { tr: 'Kitaplık', es: 'Biblioteca' }[language] ?? 'Library').replace(/\bPC\b/g, 'Mac');
+  return text;
+};
+/** The key for shortcuts: Cmd on a Mac, Ctrl elsewhere. */
+const withCtrl = (e) => (SYSTEM === 'mac' ? e.metaKey : e.ctrlKey);
+
+/** 'system' follows the language of the system. */
 const savedLanguage = () => { const saved = localStorage.getItem('language'); return Object.hasOwn(LANGUAGES, saved ?? '') ? saved : 'system'; };
 let language;
 function useLanguage(choice) {
@@ -332,13 +379,14 @@ function useLanguage(choice) {
 useLanguage();
 /** The text in the chosen language, with its {values} filled in. */
 function t(text, values = {}) {
-  const line = WORDS[language]?.[text] ?? text;
+  const line = named(WORDS[language]?.[text] ?? text);
   return line.replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all);
 }
 /** Messages from the program arrive in English and complete, so those with a value in them are taken apart first. */
 function translateMessage(message) {
-  const words = WORDS[language] ?? {};
-  if (Object.hasOwn(words, message)) return words[message];
+  // English has no list of its own. Any other one knows the sentences, which elsewhere than on Windows need other names.
+  const words = WORDS[language] ?? (SYSTEM === 'windows' ? {} : WORDS.tr);
+  if (Object.hasOwn(words, message)) return t(message);
   for (const text in words) {
     if (!/\{(path|why|status)\}/.test(text) || /\{(name|n)\}/.test(text)) continue;
     const parts = text.split(/\{(\w+)\}/), escape = (part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

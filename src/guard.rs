@@ -3,8 +3,14 @@ use std::path::{Path, PathBuf};
 
 const PROJECT_MARKERS: [&str; 8] =
     [".git", ".hg", ".svn", "node_modules", "package.json", "pyproject.toml", "cargo.toml", "go.mod"];
+#[cfg(windows)]
 const ROOT_SYSTEM_NAMES: [&str; 7] =
     ["$recycle.bin", "system volume information", "recovery", "boot", "perflogs", "msocache", "$winreagent"];
+
+/// Folders that a Mac shows as one file. Their insides belong to the app that made them.
+#[cfg(unix)]
+const PACKAGES: [&str; 22] = ["app", "appex", "aplibrary", "band", "bundle", "fcpbundle", "framework", "imovielibrary", "kext", "key", "logicx", "lrdata", "lrlibrary",
+    "musiclibrary", "numbers", "pages", "photolibrary", "photoslibrary", "plugin", "rtfd", "sparsebundle", "tvlibrary"];
 
 pub struct Context {
     pub home: PathBuf,
@@ -17,11 +23,17 @@ pub struct Context {
     pub known: Vec<PathBuf>,
     pub app_dir: Option<PathBuf>,
     pub demo_dir: PathBuf,
+    #[cfg(windows)]
     pub is_fixed_drive: fn(char) -> bool,
 }
 
+const SLASH: char = std::path::MAIN_SEPARATOR;
+/// Two paths with the same text here are the same folder. Only Linux tells capital letters apart.
 fn norm(p: &Path) -> String {
-    p.to_string_lossy().replace('/', "\\").to_lowercase().trim_end_matches('\\').to_string()
+    let text = p.to_string_lossy();
+    let text = if cfg!(windows) { text.replace('/', "\\") } else { text.into_owned() };
+    let text = if cfg!(target_os = "linux") { text } else { text.to_lowercase() };
+    text.trim_end_matches(SLASH).to_string()
 }
 pub fn same(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
@@ -29,20 +41,27 @@ pub fn same(a: &Path, b: &Path) -> bool {
 /// Compares whole path segments, so C:\WindowsStuff is not "inside" C:\Windows.
 fn inside(child: &Path, parent: &Path) -> bool {
     let (c, p) = (norm(child), norm(parent));
-    c == p || c.strip_prefix(&p).is_some_and(|rest| rest.starts_with('\\'))
+    c == p || c.strip_prefix(&p).is_some_and(|rest| rest.starts_with(SLASH))
 }
 
 /// Real path with links followed and short names expanded. None for network or device paths.
+#[cfg(windows)]
 pub fn real_path(p: &Path) -> Option<PathBuf> {
     let full = std::fs::canonicalize(p).ok()?;
     let text = full.to_str()?;
     let plain = text.strip_prefix(r"\\?\").unwrap_or(text);
     (plain.as_bytes().get(1) == Some(&b':')).then(|| PathBuf::from(plain))
 }
+/// Real path with links followed. None when its name is not proper text, because the page could not name it.
+#[cfg(unix)]
+pub fn real_path(p: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(p).ok().filter(|full| full.to_str().is_some())
+}
 
-/// The real folder, and a warning when the user should confirm first. An error means never.
-/// Every "never" rule runs before the first warning can be returned.
-pub fn check(input: &str, ctx: &Context) -> Result<(PathBuf, Option<String>), String> {
+/// The folder at the address, if it is one that may ever be opened. The bool is true for the demo folder,
+/// the only exception to the rules: the exact folder this app created.
+#[cfg(windows)]
+fn allowed(input: &str, ctx: &Context) -> Result<(PathBuf, bool), String> {
     let no = |reason: &str| Err(reason.to_string());
     const NETWORK: &str = "Network folders are off limits. Files deleted there skip the Recycle Bin.";
     let raw = input.trim().trim_matches('"');
@@ -64,9 +83,8 @@ pub fn check(input: &str, ctx: &Context) -> Result<(PathBuf, Option<String>), St
         return no("That is a file. Choose the folder it is in.");
     }
 
-    // The only exception to the rules below: the exact demo folder this app created.
     if same(&folder, &ctx.demo_dir) {
-        return Ok((folder, None));
+        return Ok((folder, true));
     }
     if folder.parent().is_none() {
         return no("That is a whole drive. Choose a folder inside it.");
@@ -89,8 +107,60 @@ pub fn check(input: &str, ctx: &Context) -> Result<(PathBuf, Option<String>), St
     if inside(&folder, &ctx.users_root) && !inside(&folder, &ctx.home) {
         return no("That belongs to another user account.");
     }
+    Ok((folder, false))
+}
+/// On a Mac and on Linux only the user's own folder is open, and only the part of it on the same drive.
+/// Everything else belongs to the system, to other users, or to drives with another Trash.
+#[cfg(unix)]
+fn allowed(input: &str, ctx: &Context) -> Result<(PathBuf, bool), String> {
+    use std::os::unix::fs::MetadataExt;
+    let no = |reason: &str| Err(reason.to_string());
+    if input.is_empty() {
+        return no("No folder was chosen.");
+    }
+    if !input.starts_with('/') {
+        return no("Use a full path, such as /home/you/Downloads.");
+    }
+    let Some(folder) = real_path(Path::new(input)) else { return no("That folder does not exist or cannot be opened.") };
+    if !folder.is_dir() {
+        return no("That is a file. Choose the folder it is in.");
+    }
+    if same(&folder, &ctx.demo_dir) {
+        return Ok((folder, true));
+    }
+    if folder.parent().is_none() {
+        return no("That is a whole drive. Choose a folder inside it.");
+    }
+    if let Some(tree) = ctx.protected_trees.iter().find(|t| inside(&folder, t)) {
+        return Err(format!("Windows or your apps need {}. Nothing in it can be deleted here.", tree.display()));
+    }
+    if same(&folder, &ctx.users_root) {
+        return no("That holds every user account on this PC.");
+    }
+    if !inside(&folder, &ctx.home) {
+        return no(if inside(&folder, &ctx.users_root) { "That belongs to another user account." } else { "Only folders inside your own user folder can be opened." });
+    }
+    let drive = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+    if drive(&folder).is_none() || drive(&folder) != drive(&ctx.home) {
+        return no("Only folders on the same drive as your user folder can be opened. Files deleted from other drives may skip the Recycle Bin.");
+    }
+    let package = |d: &&Path| !same(d, &ctx.home) && inside(d, &ctx.home) && d.extension().is_some_and(|e| PACKAGES.contains(&e.to_string_lossy().to_lowercase().as_str()));
+    if cfg!(target_os = "macos") && folder.ancestors().any(|d| package(&d)) {
+        return no("That is the inside of an app or a library. Deleting single files there can break it.");
+    }
+    Ok((folder, false))
+}
+
+/// The real folder, and a warning when the user should confirm first. An error means never.
+/// Every "never" rule runs before the first warning can be returned.
+pub fn check(input: &str, ctx: &Context) -> Result<(PathBuf, Option<String>), String> {
+    let no = |reason: &str| Err(reason.to_string());
+    let (folder, demo) = allowed(input, ctx)?;
+    if demo {
+        return Ok((folder, None));
+    }
     let standard = |d: &Path| ctx.known.iter().any(|k| same(d, k));
-    // The .exe may be run from Downloads itself, so standard folders stay open.
+    // The program may be run from Downloads itself, so standard folders stay open.
     if ctx.app_dir.as_ref().is_some_and(|a| same(&folder, a)) && !standard(&folder) {
         return no("That is this app's own folder.");
     }
@@ -103,7 +173,8 @@ pub fn check(input: &str, ctx: &Context) -> Result<(PathBuf, Option<String>), St
     if same(&folder, &ctx.home) {
         return warn("This is your whole user folder. Some programs keep their settings directly in it.");
     }
-    if segments.iter().any(|s| s.starts_with('.')) {
+    let text = norm(&folder);
+    if text.split(SLASH).skip(1).any(|s| s.starts_with('.')) {
         return warn("Folders starting with a dot hold settings and keys. Deleting files here can break a program or lock you out of an account.");
     }
     for dir in folder.ancestors() {
@@ -121,7 +192,7 @@ pub fn check(input: &str, ctx: &Context) -> Result<(PathBuf, Option<String>), St
     Ok((folder, None))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::fs;
@@ -210,5 +281,106 @@ mod tests {
         }
         pc.1.is_fixed_drive = |_| false;
         pc.no("Photos", "internal drives");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    struct Pc(PathBuf, Context);
+    impl Pc {
+        fn new(tag: &str) -> Pc {
+            let root = std::env::temp_dir().join(format!("swipe-guard-{}-{tag}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            for d in ["etc/ssl", "users/me/Downloads/sub", "users/me/Library/Keychains/x", "users/me/Library/Caches", "users/me/LibraryStuff", "users/me/.Trash/old", "users/me/.ssh",
+                "users/me/Pictures/Photos.photoslibrary/originals", "users/me/code/app/src/img", "users/me/code/app/.git", "users/me/tool", "users/other/Pictures", "users/me2/Pictures",
+                "users/me/Library/Tinderust/demo/inner", "opt/Photos"] {
+                fs::create_dir_all(root.join(d)).unwrap();
+            }
+            let root = real_path(&root).unwrap();
+            fs::write(root.join("users/me/Downloads/package.json"), "{}").unwrap();
+            fs::write(root.join("users/me/package.json"), "{}").unwrap();
+            for (name, to) in [("sneaky", "etc"), ("trash", "users/me/.Trash/old"), ("neighbor", "users/other/Pictures")] {
+                std::os::unix::fs::symlink(root.join(to), root.join("users/me/Downloads").join(name)).unwrap();
+            }
+            let me = root.join("users/me");
+            let ctx = Context {
+                users_root: root.join("users"),
+                protected_trees: vec![root.join("etc"), me.join("Library/Keychains"), me.join(".Trash"), me.join("Library/Tinderust")],
+                careful_trees: vec![me.join("Library")],
+                known: vec![me.join("Downloads")], app_dir: Some(me.join("tool")),
+                demo_dir: me.join("Library/Tinderust/demo"), home: me,
+            };
+            Pc(root, ctx)
+        }
+        fn try_(&self, p: &str) -> Result<(PathBuf, Option<String>), String> { check(&format!("{}/{p}", self.0.display()), &self.1) }
+        fn no(&self, p: &str, why: &str) {
+            let e = self.try_(p).expect_err(p);
+            assert!(e.contains(why), "{p}: {e}");
+        }
+        fn warns(&self, p: &str, why: &str) {
+            let warning = self.try_(p).expect(p).1.expect(p);
+            assert!(warning.contains(why), "{p}: {warning}");
+        }
+    }
+    impl Drop for Pc {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    #[test]
+    fn allows_ordinary_folders() {
+        let pc = Pc::new("ok");
+        for p in ["users/me/Downloads", "users/me/Downloads/", "users/me/Downloads/sub", "users/me/LibraryStuff", "users/me/Library/Tinderust/demo"] {
+            assert!(matches!(pc.try_(p), Ok((_, None))), "{p}: {:?}", pc.try_(p));
+        }
+    }
+    #[test]
+    fn blocks_protected_trees_however_they_are_written() {
+        let pc = Pc::new("trees");
+        for p in ["etc", "etc/ssl", "users/me/../../etc", "users/me/Downloads/sneaky", "users/me/Downloads/sneaky/ssl", "users/me/Library/Keychains", "users/me/Library/Keychains/x",
+            "users/me/.Trash", "users/me/Downloads/trash", "users/me/Library/Tinderust", "users/me/Library/Tinderust/demo/inner"] {
+            pc.no(p, "need");
+        }
+    }
+    #[test]
+    fn capital_letters_follow_the_system() {
+        let pc = Pc::new("case");
+        // A Mac usually opens either spelling. Linux has no such folder.
+        if cfg!(target_os = "macos") { assert!(pc.try_("users/me/library/keychains").is_err()); } else { pc.no("users/me/library/keychains", "does not exist"); }
+        assert_eq!(same(Path::new("/a/B"), Path::new("/a/b")), cfg!(target_os = "macos"));
+    }
+    #[test]
+    fn blocks_everything_outside_the_users_own_folder() {
+        let pc = Pc::new("rest");
+        pc.no("users", "every user");
+        pc.no("users/other/Pictures", "another user");
+        pc.no("users/me2/Pictures", "another user");
+        pc.no("users/me/Downloads/neighbor", "another user");
+        pc.no("opt/Photos", "own user folder");
+        pc.no("users/me/tool", "own folder");
+        pc.no("nope", "does not exist");
+        pc.no("users/me/package.json", "is a file");
+        for (p, why) in [("/", "drive"), ("Downloads", "full path"), ("~/Downloads", "full path"), ("", "No folder"), ("/tmp", "own user folder"), ("/dev", "own user folder")] {
+            let e = check(p, &pc.1).expect_err(p);
+            assert!(e.contains(why), "{p}: {e}");
+        }
+    }
+    #[test]
+    fn blocks_the_inside_of_mac_packages() {
+        let pc = Pc::new("package");
+        for p in ["users/me/Pictures/Photos.photoslibrary", "users/me/Pictures/Photos.photoslibrary/originals"] {
+            if cfg!(target_os = "macos") { pc.no(p, "inside of an app"); } else { assert!(pc.try_(p).is_ok()); }
+        }
+    }
+    #[test]
+    fn warns_about_app_data_dot_folders_projects_and_the_user_folder() {
+        let pc = Pc::new("warn");
+        pc.warns("users/me", "whole user folder");
+        pc.warns("users/me/Library", "AppData");
+        pc.warns("users/me/Library/Caches", "AppData");
+        pc.warns("users/me/.ssh", "dot");
+        pc.warns("users/me/code/app/src/img", "code project");
     }
 }

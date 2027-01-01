@@ -3,21 +3,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use windows::Win32::Security::Cryptography::*;
-
-struct Sha256(BCRYPT_HASH_HANDLE);
-impl Sha256 {
-    fn new() -> Option<Sha256> {
-        let mut h = BCRYPT_HASH_HANDLE::default();
-        unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut h, None, None, 0) }.is_ok().then_some(Sha256(h))
-    }
-    fn add(&mut self, data: &[u8]) -> bool { unsafe { BCryptHashData(self.0, data, 0) }.is_ok() }
-    fn finish(self) -> Option<[u8; 32]> {
-        let mut out = [0; 32];
-        unsafe { BCryptFinishHash(self.0, &mut out, 0) }.is_ok().then_some(out)
-    }
-}
-impl Drop for Sha256 { fn drop(&mut self) { unsafe { let _ = BCryptDestroyHash(self.0); } } }
+use crate::sys::Sha256;
 
 /// One search at a time. Starting another, or stopping, ends the one before.
 #[derive(Default)]

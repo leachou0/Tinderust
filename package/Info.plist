@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Tinderust</string>
+  <key>CFBundleDisplayName</key><string>Tinderust</string>
+  <key>CFBundleIdentifier</key><string>io.github.leachou0.Tinderust</string>
+  <key>CFBundleExecutable</key><string>Tinderust</string>
+  <key>CFBundleIconFile</key><string>Tinderust</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>VERSION</string>
+  <key>CFBundleVersion</key><string>VERSION</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>tr</string><string>fr</string><string>es</string></array>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSDownloadsFolderUsageDescription</key><string>Tinderust shows the files in this folder so you can keep them or move them to the Trash.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Tinderust shows the files in this folder so you can keep them or move them to the Trash.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Tinderust shows the files in this folder so you can keep them or move them to the Trash.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Tinderust asks Finder to empty the Trash when you choose that.</string>
+</dict>
+</plist>

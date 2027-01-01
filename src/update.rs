@@ -3,14 +3,13 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use windows::Win32::Networking::WinHttp::*;
-use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
-use windows::core::{HSTRING, PCWSTR, w};
+use crate::sys::{self, Sha256, get};
 
 const LATEST: &str = "https://api.github.com/repos/leachou0/Tinderust/releases/latest";
 const FILES: &str = "https://github.com/leachou0/Tinderust/releases/download/";
-const ASSET: &str = "Tinderust.exe";
-const LARGEST: u64 = 100_000_000;
+/// The file in a release that belongs to this system. A release without it is not offered here.
+const ASSET: &str = if cfg!(windows) { "Tinderust.exe" } else if cfg!(target_os = "macos") { "Tinderust.dmg" } else { "Tinderust.AppImage" };
+const LARGEST: u64 = if cfg!(windows) { 100_000_000 } else { 400_000_000 };
 
 /// Only test builds (`--features testing`) can point the app at other addresses, folders or versions.
 #[cfg(feature = "testing")]
@@ -42,49 +41,8 @@ fn newer(answer: &Value, current: &str, files: &str) -> Option<Release> {
 }
 
 fn sha256(data: &[u8]) -> String {
-    let mut hash = [0u8; 32];
-    let status = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut hash) };
-    if status.is_err() { return String::new(); }
-    hash.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-struct Handle(*mut core::ffi::c_void);
-impl Handle {
-    fn new(h: *mut core::ffi::c_void) -> Result<Handle, String> { if h.is_null() { Err(offline(windows::core::Error::from_thread())) } else { Ok(Handle(h)) } }
-}
-impl Drop for Handle { fn drop(&mut self) { unsafe { let _ = WinHttpCloseHandle(self.0); } } }
-fn offline(_: windows::core::Error) -> String { "GitHub could not be reached. Check your internet connection.".into() }
-
-/// Downloads an address into memory. Windows checks the certificate, and never follows a redirect from https to http.
-fn get(url: &str, limit: u64, progress: impl Fn(u64)) -> Result<Vec<u8>, String> {
-    let (secure, rest) = match url.split_once("://") {
-        Some(("https", rest)) => (true, rest),
-        Some(("http", rest)) if cfg!(feature = "testing") => (false, rest),
-        _ => return Err("The address is not secure.".into()),
-    };
-    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let (host, port) = match host.split_once(':') { Some((h, p)) => (h, p.parse().unwrap_or(0)), None => (host, if secure { 443 } else { 80 }) };
-    unsafe {
-        let session = Handle::new(WinHttpOpen(w!("Tinderust"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
-        WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, 15_000).map_err(offline)?;
-        let server = Handle::new(WinHttpConnect(session.0, &HSTRING::from(host), port, 0))?;
-        let flags = if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
-        let request = Handle::new(WinHttpOpenRequest(server.0, w!("GET"), &HSTRING::from(format!("/{path}")), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags))?;
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(offline)?;
-        WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(offline)?;
-        let (mut status, mut length) = (0u32, 4u32);
-        WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut _ as _), &mut length, std::ptr::null_mut()).map_err(offline)?;
-        if status != 200 { return Err(format!("GitHub answered with error {status}. Try again later.")); }
-        let (mut data, mut part) = (Vec::new(), vec![0u8; 64 * 1024]);
-        loop {
-            let mut read = 0;
-            WinHttpReadData(request.0, part.as_mut_ptr() as _, part.len() as u32, &mut read).map_err(offline)?;
-            if read == 0 { return Ok(data); }
-            data.extend_from_slice(&part[..read as usize]);
-            if data.len() as u64 > limit { return Err("The download is larger than expected.".into()); }
-            progress(data.len() as u64);
-        }
-    }
+    let hash = Sha256::new().and_then(|mut sum| if sum.add(data) { sum.finish() } else { None });
+    hash.map(|h| h.iter().map(|b| format!("{b:02x}")).collect()).unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -97,7 +55,7 @@ impl Updater {
         let answer = serde_json::from_slice(&answer).map_err(|_| "GitHub sent an answer that could not be read.")?;
         let files = if feed.is_some() { "http://127.0.0.1:" } else { FILES };
         let found = newer(&answer, &version(), files);
-        let reply = json!({ "version": found.as_ref().map(|r| &r.version) });
+        let reply = json!({ "version": found.as_ref().map(|r| &r.version), "manual": sys::program().is_none() });
         *self.found.lock().unwrap() = found;
         Ok(reply)
     }
@@ -117,7 +75,7 @@ impl Updater {
     /// Puts the download in place of the running program. The result can undo it.
     pub fn apply(&self) -> Result<Swap, String> {
         let data = self.ready.lock().unwrap().take().ok_or("Download the update first.")?;
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = sys::program().ok_or("This copy cannot replace itself.")?;
         swap(&exe, &data).inspect_err(|_| *self.ready.lock().unwrap() = Some(data)).map_err(|_| "This folder does not allow changes.".into())
     }
 }
@@ -140,7 +98,7 @@ pub fn swap(exe: &Path, data: &[u8]) -> std::io::Result<Swap> {
     use std::io::Write;
     let id = std::process::id();
     let (new, old) = (beside(exe, &format!(".{id}.new")), beside(exe, &format!(".{id}.old")));
-    let written = std::fs::File::create(&new).and_then(|mut f| { f.write_all(data)?; f.sync_all() });
+    let written = std::fs::File::create(&new).and_then(|mut f| { f.write_all(data)?; f.sync_all() }).and_then(|_| sys::make_program(&new));
     let result = written.and_then(|_| {
         let had = exe.exists();
         if had { let _ = std::fs::remove_file(&old); std::fs::rename(exe, &old)?; }
@@ -170,7 +128,7 @@ mod tests {
     fn answer(tag: &str) -> Value {
         json!({ "tag_name": tag, "assets": [
             { "name": "Tinderust-Setup.exe", "size": 9, "digest": "sha256:00", "browser_download_url": "https://example.com/x" },
-            { "name": "Tinderust.exe", "size": 5, "digest": format!("sha256:{}", "AB".repeat(32)), "browser_download_url": format!("{FILES}{tag}/Tinderust.exe") } ] })
+            { "name": ASSET, "size": 5, "digest": format!("sha256:{}", "AB".repeat(32)), "browser_download_url": format!("{FILES}{tag}/{ASSET}") } ] })
     }
     #[test]
     fn only_a_newer_and_complete_release_counts() {

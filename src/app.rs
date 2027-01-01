@@ -1,15 +1,15 @@
 //! Sessions and requests. The page only ever refers to files by id, never by path.
 use crate::{memory::Memory, twins::Finder};
-use crate::{demo, guard, install, shell, update};
+#[cfg(windows)]
+use crate::install;
+use crate::{demo, guard, sys, update};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
-use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
-use windows::Win32::UI::Shell::*;
 
 #[derive(Clone, PartialEq)]
 enum State { Here, Busy, Gone(Option<PathBuf>) }
@@ -31,8 +31,6 @@ pub struct App {
 }
 
 const STALE: &str = "This list is out of date. Open the folder again.";
-// Hidden, system, offline, recall on open, recall on data access: private files and online-only cloud files.
-const SKIP: u32 = 0x2 | 0x4 | 0x1000 | 0x40000 | 0x400000;
 
 fn mtime(m: &std::fs::Metadata) -> u64 {
     m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64)
@@ -95,7 +93,7 @@ fn list(folder: &Path) -> std::io::Result<(Vec<Item>, usize)> {
     for e in std::fs::read_dir(folder)?.flatten() {
         let Ok(m) = e.metadata() else { skipped += 1; continue };
         if m.is_dir() { continue; }
-        if !m.is_file() || m.file_attributes() & SKIP != 0 || e.file_name().to_string_lossy().starts_with('.') {
+        if !m.is_file() || sys::is_private(&m) || e.file_name().to_string_lossy().starts_with('.') {
             skipped += 1;
             continue;
         }
@@ -103,6 +101,11 @@ fn list(folder: &Path) -> std::io::Result<(Vec<Item>, usize)> {
     }
     Ok((files, skipped))
 }
+
+#[cfg(windows)]
+use install::is_installed as installed;
+#[cfg(not(windows))]
+fn installed() -> bool { true }
 
 pub enum Body { Json(Value), Raw { status: u16, mime: &'static str, data: Vec<u8>, range: Option<String> } }
 type Reply = Result<Body, String>;
@@ -112,29 +115,18 @@ impl App {
         let demo_dir = data_dir.join("demo files");
         demo::fill(&demo_dir);
         let real = |p: PathBuf| guard::real_path(&p).unwrap_or(p);
-        let places: Vec<_> = [
-            ("Downloads", &FOLDERID_Downloads), ("Pictures", &FOLDERID_Pictures), ("Videos", &FOLDERID_Videos),
-            ("Music", &FOLDERID_Music), ("Desktop", &FOLDERID_Desktop), ("Documents", &FOLDERID_Documents),
-        ].into_iter().filter_map(|(n, id)| Some((n, real(shell::known_folder(id)?)))).collect();
-        let home = real(shell::known_folder(&FOLDERID_Profile).expect("no user folder"));
-        let mut trees: Vec<PathBuf> = [
-            &FOLDERID_Windows, &FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86, &FOLDERID_ProgramData,
-        ].into_iter().filter_map(shell::known_folder).map(real).collect();
-        let mut careful: Vec<PathBuf> = [&FOLDERID_LocalAppData, &FOLDERID_RoamingAppData].into_iter().filter_map(shell::known_folder).map(real).collect();
-        // Windows keeps its own data in here, such as saved passwords and keys.
-        trees.extend(careful.iter().map(|d| real(d.join("Microsoft"))));
-        trees.push(real(data_dir.to_path_buf()));
-        careful.push(home.join("AppData"));
+        let sys::Layout { home, places, protected, careful } = sys::layout(data_dir, real);
         App {
             ctx: guard::Context {
                 users_root: home.parent().map(Path::to_path_buf).unwrap_or_else(|| home.clone()),
                 home,
-                protected_trees: trees,
+                protected_trees: protected,
                 careful_trees: careful,
                 known: places.iter().map(|p| p.1.clone()).collect(),
-                app_dir: std::env::current_exe().ok().and_then(|e| Some(real(e.parent()?.into()))),
+                app_dir: sys::program().or_else(|| std::env::current_exe().ok()).and_then(|e| Some(real(e.parent()?.into()))),
                 demo_dir: real(demo_dir),
-                is_fixed_drive: shell::is_fixed_drive,
+                #[cfg(windows)]
+                is_fixed_drive: sys::is_fixed_drive,
             },
             places,
             sessions: Mutex::default(),
@@ -228,7 +220,7 @@ impl App {
                 return Err("It is no longer a regular file.".to_string());
             }
             if m.len() != file.size || mtime(&m) != file.mtime { return Err("It changed since you opened the folder.".into()); }
-            shell::recycle(&file.path)
+            sys::recycle(&file.path)
         };
         match run() {
             Ok(bin) => {
@@ -246,7 +238,7 @@ impl App {
     fn undo(&self, sid: u64, id: u64, counted: bool) -> Reply {
         let (folder, sure, file) = self.claim(sid, id, |s| matches!(s, State::Gone(Some(_))), "It cannot be put back from here. Check the Recycle Bin.")?;
         let State::Gone(Some(bin)) = &file.state else { unreachable!() };
-        match self.recheck(&folder, sure).and_then(|_| shell::restore(bin, &file.path)) {
+        match self.recheck(&folder, sure).and_then(|_| sys::restore(bin, &file.path)) {
             Ok(()) => {
                 self.set(sid, id, State::Here);
                 if counted && self.remembers(&folder) { self.memory.count(file.size, true); }
@@ -261,41 +253,46 @@ impl App {
         let s = self.sessions.lock().unwrap();
         s.values().flat_map(|s| s.files.values()).filter_map(|f| match &f.state { State::Gone(bin) => bin.clone(), _ => None }).collect()
     }
+    /// Both numbers are null when the system does not let this app look into the bin.
     fn bin(&self) -> Reply {
-        let (items, bytes) = shell::bin_size(&self.in_bin())?;
-        Ok(Body::Json(json!({ "items": items, "bytes": bytes })))
+        let size = sys::bin_size(&self.in_bin())?;
+        Ok(Body::Json(json!({ "items": size.map(|s| s.0), "bytes": size.map(|s| s.1) })))
     }
     /// Empties the Recycle Bin and says which files deleted here can no longer be put back.
     fn empty_bin(&self) -> Reply {
         let own = self.in_bin();
-        let before = shell::bin_size(&own)?;
+        let before = sys::bin_size(&own)?;
         // Windows reports an error for a bin that is already empty.
-        let result = if before.0 > 0 { shell::empty_bin(&own) } else { Ok(()) };
-        let left = shell::bin_size(&own)?;
-        if left == before && left.0 > 0 { result?; return Err("Windows did not empty the Recycle Bin.".into()); }
+        let result = if before.is_none_or(|b| b.0 > 0) { sys::empty_bin(&own) } else { Ok(()) };
+        let left = sys::bin_size(&own)?;
+        if left == before && left.is_none_or(|l| l.0 > 0) { result?; if left.is_some() { return Err("Windows did not empty the Recycle Bin.".into()); } }
+        let empty = left.is_none_or(|l| l.0 == 0);
         let mut gone = Vec::new();
         for (sid, session) in self.sessions.lock().unwrap().iter_mut() {
             for (id, file) in session.files.iter_mut() {
                 let State::Gone(bin) = &file.state else { continue };
-                if bin.as_ref().map_or(left.0 == 0, |b| !b.exists()) { file.state = State::Gone(None); gone.push([*sid, *id]); }
+                if bin.as_ref().map_or(empty, |b| !b.exists()) { file.state = State::Gone(None); gone.push([*sid, *id]); }
             }
         }
-        Ok(Body::Json(json!({ "items": left.0, "bytes": left.1, "freed": before.1.saturating_sub(left.1), "gone": gone })))
+        let freed = before.zip(left).map(|(b, l)| b.1.saturating_sub(l.1));
+        Ok(Body::Json(json!({ "items": left.map(|l| l.0), "bytes": left.map(|l| l.1), "freed": freed, "gone": gone })))
     }
 
     pub fn call(&self, name: &str, body: &Value) -> Reply {
         let num = |k: &str| body[k].as_u64().unwrap_or(0);
         match name {
             "places" => Ok(Body::Json(self.places.iter().map(|(label, path)| {
-                let mut files = list(path).map(|l| l.0).unwrap_or_default();
+                // Counting is left out where it would make the system ask the user for permission.
+                let look = body["seen"].as_array().is_none_or(|seen| seen.iter().any(|s| s.as_str().is_some_and(|s| guard::same(Path::new(s), path))));
+                let Some((mut files, _)) = look.then(|| list(path).ok()).flatten() else { return json!({ "label": label, "path": path }) };
                 if body["remember"] == true {
                     let kept = self.memory.kept(path);
                     files.retain(|f| !kept(&name_of(&f.path), f.size, f.mtime));
                 }
                 json!({ "label": label, "path": path, "count": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
             }).collect())),
-            "pick" => Ok(Body::Json(json!({ "path": shell::pick_folder(self.owner).map_err(|e| format!("The folder window did not open. {}", e.message()))? }))),
-            "about" => Ok(Body::Json(json!({ "version": update::version(), "installed": install::is_installed(), "total": self.memory.total() }))),
+            "pick" => Ok(Body::Json(json!({ "path": sys::pick_folder(self.owner).map_err(|e| format!("The folder window did not open. {}", e.message()))? }))),
+            "about" => Ok(Body::Json(json!({ "version": update::version(), "installed": installed(), "total": self.memory.total() }))),
             "update_check" => self.updater.check().map(Body::Json),
             "update_download" => self.updater.download().map(|_| Body::Json(json!({}))),
             "update_progress" => Ok(Body::Json(json!({ "done": self.updater.progress() }))),
@@ -306,9 +303,11 @@ impl App {
                 let _ = std::fs::remove_file(self.resume());
                 Ok(Body::Json(json!({ "saved": saved })))
             }
+            #[cfg(windows)]
             "install" => install::install(body["desktop"] == true).map(|_| Body::Json(json!({}))),
+            #[cfg(windows)]
             "remove" => install::remove((body["settings"] == true).then_some(self.data_dir.as_path())).map(|_| Body::Json(json!({}))),
-            "pages" => Ok(Body::Json(json!({ "count": shell::pdf_count(self.regular(num("sid"), num("id"))?).map_err(|e| e.message())? }))),
+            "pages" => Ok(Body::Json(json!({ "count": sys::pdf_count(self.regular(num("sid"), num("id"))?).map_err(|e| e.message())? }))),
             "open" => self.open(body["path"].as_str().unwrap_or(""), body["sure"] == true),
             "demo" => { demo::fill(&self.ctx.demo_dir); self.open(&self.ctx.demo_dir.to_string_lossy(), false) }
             "delete" => self.delete(num("sid"), num("id"), body["twin"].as_u64(), body["count"] != false),
@@ -323,7 +322,7 @@ impl App {
             "bin" => self.bin(),
             "bin_empty" => self.empty_bin(),
             "undo" => self.undo(num("sid"), num("id"), body["count"] != false),
-            "reveal" => { shell::reveal(&self.find(num("sid"), num("id"))?.1.path); Ok(Body::Json(json!({}))) }
+            "reveal" => { sys::reveal(&self.find(num("sid"), num("id"))?.1.path); Ok(Body::Json(json!({}))) }
             _ => Err("Not found".into()),
         }
     }
@@ -334,11 +333,11 @@ impl App {
         if ok { Ok(path) } else { Err("It is no longer in the folder.".into()) }
     }
     pub fn thumb(&self, sid: u64, id: u64, px: i32, icon_only: bool) -> Reply {
-        let (data, icon) = shell::thumbnail(&self.regular(sid, id)?, px.clamp(32, 1600), icon_only).map_err(|e| e.message())?;
+        let (data, icon) = sys::thumbnail(&self.regular(sid, id)?, px.clamp(32, 1600), icon_only).map_err(|e| e.message())?;
         Ok(Body::Raw { status: if icon { 203 } else { 200 }, mime: "image/png", data, range: None })
     }
     pub fn page(&self, sid: u64, id: u64, number: u32) -> Reply {
-        let data = shell::pdf_page(self.regular(sid, id)?, number).map_err(|e| e.message())?;
+        let data = sys::pdf_page(self.regular(sid, id)?, number).map_err(|e| e.message())?;
         Ok(Body::Raw { status: 200, mime: "image/png", data, range: None })
     }
     /// Text for files the page cannot read by itself: old Office files, archive listings, and
@@ -352,8 +351,8 @@ impl App {
         });
         let data = match kind(&path).0 {
             // Many programs save web pages or plain tables with an old Office ending.
-            "old office" => shell::office_text(&path).or_else(plain),
-            "archive" => shell::archive_list(&path),
+            "old office" => sys::office_text(&path).or_else(plain),
+            "archive" => sys::archive_list(&path),
             _ => plain(),
         };
         Ok(Body::Raw { status: 200, mime: "text/plain", data: data.ok_or("No preview for this file.")?, range: None })
@@ -392,12 +391,12 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shell::Pool;
+    use crate::sys::Pool;
     use std::sync::{Arc, mpsc};
 
     fn value(r: Reply) -> Value { match r { Ok(Body::Json(v)) => v, Ok(_) => panic!("not json"), Err(e) => panic!("{e}") } }
     fn with_app(tag: &str, f: impl FnOnce(Arc<App>) + Send + 'static) {
-        let dir = std::env::temp_dir().join(format!("swipe-app-{}-{tag}", std::process::id()));
+        let dir = scratch(&format!("app-{tag}"));
         let (tx, rx) = mpsc::channel();
         let d = dir.clone();
         Pool::new(1).run(move || {
@@ -413,6 +412,37 @@ mod tests {
         json!({ "sid": s["sid"], "id": f["id"] })
     }
 
+    /// A folder that opens after a warning: inside AppData on Windows, one starting with a dot elsewhere.
+    fn scratch(tag: &str) -> PathBuf {
+        #[cfg(windows)]
+        let base = std::env::temp_dir();
+        #[cfg(unix)]
+        let base = sys::home().unwrap();
+        let dir = base.join(format!(".swipe-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn this_computers_important_folders_are_blocked() {
+        with_app("real", |app| {
+            let home = app.ctx.home.clone();
+            let mut never: Vec<PathBuf> = ["/", "/etc", "/usr", "/usr/bin", "/bin", "/dev", "/var", "/tmp", "/opt"].map(PathBuf::from).into();
+            never.extend(app.ctx.protected_trees.iter().filter(|t| t.is_dir()).cloned());
+            never.push(app.ctx.users_root.clone());
+            if cfg!(target_os = "macos") { never.extend(["/System", "/Library", "/Applications", "/Volumes", "/Users"].map(PathBuf::from)); }
+            for p in never { assert!(app.call("open", &json!({ "path": p, "sure": true })).is_err(), "{p:?} was allowed"); }
+            let mut ask = vec![home.clone()];
+            if cfg!(target_os = "macos") { ask.extend([home.join("Library"), home.join("Library/Caches")]); }
+            for p in ask {
+                let reply = value(app.call("open", &json!({ "path": p })));
+                assert!(reply["warning"].is_string() && reply["files"].is_null() && reply["sid"].is_null(), "{p:?} opened without a warning");
+            }
+            for (label, path) in &app.places { assert!(matches!(guard::check(&path.to_string_lossy(), &app.ctx), Ok((_, None))), "{label} was not open"); }
+        });
+    }
+    #[cfg(windows)]
     #[test]
     fn this_pcs_important_folders_are_blocked() {
         with_app("real", |app| {
@@ -450,9 +480,7 @@ mod tests {
     #[test]
     fn a_warned_folder_opens_and_deletes_only_after_a_yes() {
         with_app("warned", |app| {
-            // The temporary folder is inside AppData, so it needs a warning.
-            let dir = std::env::temp_dir().join(format!("swipe-warned-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = scratch("warned");
             let path = dir.join("a.txt");
             std::fs::write(&path, "a").unwrap();
             assert!(value(app.call("open", &json!({ "path": dir })))["warning"].is_string());
@@ -461,7 +489,7 @@ mod tests {
             let r = pick(&s, "a.txt");
             // Without the yes on record, the delete itself is refused too.
             app.sessions.lock().unwrap().get_mut(&s["sid"].as_u64().unwrap()).unwrap().sure = false;
-            assert!(app.call("delete", &r).err().unwrap().contains("AppData"));
+            assert!(app.call("delete", &r).err().unwrap().contains(if cfg!(windows) { "AppData" } else { "dot" }));
             assert!(path.exists());
             app.sessions.lock().unwrap().get_mut(&s["sid"].as_u64().unwrap()).unwrap().sure = true;
             value(app.call("delete", &r));
@@ -486,8 +514,7 @@ mod tests {
     #[test]
     fn kept_files_are_marked_and_a_twin_needs_its_other_copy() {
         with_app("twin", |app| {
-            let dir = std::env::temp_dir().join(format!("swipe-twin-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = scratch("twin");
             for (name, text) in [("a.txt", "same"), ("a (1).txt", "same"), ("b.txt", "other")] { std::fs::write(dir.join(name), text).unwrap(); }
             let open = || value(app.call("open", &json!({ "path": dir, "sure": true })));
             let kept = |s: &Value, name: &str| s["files"].as_array().unwrap().iter().find(|f| f["name"] == name).unwrap()["kept"] == true;

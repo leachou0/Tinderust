@@ -1,4 +1,9 @@
 fn main() {
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_WINDOWS").is_ok() { resources(); }
+}
+#[cfg(windows)]
+fn resources() {
     println!("cargo:rerun-if-changed=assets");
     println!("cargo:rerun-if-changed=ui");
     let mut res = winresource::WindowsResource::new();

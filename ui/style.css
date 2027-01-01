@@ -448,3 +448,8 @@ label:active > [role=switch]:checked::before { left: 15px; right: 3px; }
 .setup .primary { justify-content: center; width: 100%; height: 40px; margin: 4px 0 0; padding: 0; }
 .setup .primary:disabled { opacity: .6; }
 .setup.finished :is(.option, .primary) { visibility: hidden; }
+
+/* Mac and Linux */
+[data-system=mac] :is(.window, #edges) { display: none; }
+[data-system=mac] .brand { padding-left: 88px; }
+:is([data-system=mac], [data-system=linux]) :is(.brand, .handle, #welcome) { -webkit-user-select: none; user-select: none; }

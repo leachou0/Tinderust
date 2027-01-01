@@ -1,10 +1,11 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
 mod demo;
 mod guard;
+#[cfg(windows)]
 mod install;
 mod memory;
-mod shell;
+mod sys;
 mod twins;
 mod update;
 
@@ -14,17 +15,14 @@ use std::sync::Arc;
 use tao::{
     dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
-    platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
-    window::{Icon, ResizeDirection, Window, WindowBuilder},
+    event_loop::ControlFlow,
+    window::{ResizeDirection, Window, WindowBuilder},
 };
-use windows::Win32::UI::Shell::FOLDERID_LocalAppData;
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
-use windows::core::{HSTRING, w};
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, http::{Request, Response}};
 
-const HOME: &str = "http://swipe.localhost/";
-const REMOVE: &str = "http://swipe.localhost/#remove";
+// The same page has another address in each system's web view.
+const HOME: &str = if cfg!(windows) { "http://swipe.localhost/" } else { "swipe://localhost/" };
+const REMOVE: &str = "http://swipe.localhost/#remove"; // only Windows has a setup
 const PAGE_RULES: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; media-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 // Files are untrusted. If one were ever opened as a page, this stops it doing anything.
 const FILE_RULES: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
@@ -46,39 +44,15 @@ fn query(req: &Request<Vec<u8>>, key: &str) -> u64 {
     req.uri().query().unwrap_or("").split('&').filter_map(|p| p.split_once('=')).find(|p| p.0 == key).and_then(|p| p.1.parse().ok()).unwrap_or(0)
 }
 
-fn round_corners(window: &Window) {
-    use windows::Win32::{Foundation::HWND, Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute}};
-    let round = DWMWCP_ROUND;
-    unsafe { let _ = DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, size_of_val(&round) as u32); }
-}
 /// "#rrggbb" to its parts.
 fn color(text: &str) -> Option<(u8, u8, u8)> {
     let hex = text.trim().strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
     let part = |i| u8::from_str_radix(&hex[i..i + 2], 16).ok();
     Some((part(0)?, part(2)?, part(4)?))
 }
-/// Windows 11 draws a thin grey line around the window. Giving it the page's own color makes it disappear.
-fn color_edge(window: &Window, (r, g, b): (u8, u8, u8)) {
-    use windows::Win32::{Foundation::{COLORREF, HWND}, Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute}};
-    let edge = COLORREF(u32::from_le_bytes([r, g, b, 0]));
-    unsafe { let _ = DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_BORDER_COLOR, &edge as *const _ as _, size_of_val(&edge) as u32); }
-}
-/// Shows the new window only once its color is painted. Windows fills it with white before that, and
-/// its opening fade would show that white, so the window stays cloaked for that moment.
-fn appear(window: &Window) {
-    use windows::Win32::{Foundation::HWND, Graphics::{Dwm::{DWMWA_CLOAK, DwmFlush, DwmSetWindowAttribute}, Gdi::{RDW_ERASE, RDW_ERASENOW, RDW_INVALIDATE, RedrawWindow}}};
-    let handle = HWND(window.hwnd() as _);
-    let cloak = |on: i32| unsafe { let _ = DwmSetWindowAttribute(handle, DWMWA_CLOAK, &on as *const _ as _, size_of_val(&on) as u32); };
-    cloak(1);
-    window.set_visible(true);
-    unsafe {
-        let _ = RedrawWindow(Some(handle), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW);
-        let _ = DwmFlush();
-    }
-    cloak(0);
-}
 fn window_command(window: &Window, command: &str) {
     let edge = match command {
+        "drag" => return drop(window.drag_window()),
         "minimize" => return window.set_minimized(true),
         "maximize" => return window.set_maximized(!window.is_maximized()),
         "resize:n" => ResizeDirection::North, "resize:s" => ResizeDirection::South,
@@ -121,10 +95,10 @@ fn restart(updater: &update::Updater, window: &Window) -> Result<(), String> {
 const AFTER: &str = "--after-update";
 
 fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String> {
-    let base = update::test_setting("ROOT").map(|r| std::path::Path::new(&r).join("local")).or_else(|| shell::known_folder(&FOLDERID_LocalAppData));
-    let data_dir = data_folder(base.ok_or("No local app data folder.")?);
+    let base = update::test_setting("ROOT").map(|r| std::path::Path::new(&r).join("local")).or_else(sys::data_base);
+    let data_dir = data_folder(base.ok_or("There is no folder for app data.")?);
     std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-    let events = EventLoopBuilder::<String>::with_user_event().build();
+    let events = sys::event_loop();
     let commands = events.create_proxy();
     let mut builder = WindowBuilder::new().with_title("Tinderust");
     builder = match (mode, after.and_then(|a| a.1)) {
@@ -137,27 +111,24 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
     // one, Windows shows it white until the page is drawn and again when the page goes away.
     let shade_file = data_dir.join("background.txt");
     let mut shade = std::fs::read_to_string(&shade_file).ok().and_then(|t| color(&t)).unwrap_or((23, 24, 27));
-    let window = builder
-        .with_background_color((shade.0, shade.1, shade.2, 255))
-        .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(16, 16))).ok())
-        .with_taskbar_icon(Icon::from_resource(1, Some(PhysicalSize::new(256, 256))).ok())
-        .with_decorations(false).with_undecorated_shadow(true).with_visible(false)
+    let window = sys::dress(builder.with_background_color((shade.0, shade.1, shade.2, 255)))
         .build(&events).map_err(|e| e.to_string())?;
-    round_corners(&window);
-    color_edge(&window, shade);
-    appear(&window);
+    sys::round_corners(&window);
+    sys::color_edge(&window, shade);
+    sys::appear(&window);
     // The new window is already up. The old copy must be gone before the page opens, because both use the same data.
-    if let Some((old, _)) = after { shell::wait_for(old); }
+    if let Some((old, _)) = after { sys::wait_for(old); }
     let mut app = App::new(&data_dir);
-    app.owner = window.hwnd() as isize;
+    app.owner = sys::owner(&window);
     let app = Arc::new(app);
     let updates = app.clone();
     // Deletes run one at a time. Thumbnails and the folder window never hold them up.
-    let (deletes, dialogs, thumbs, setup) = (shell::Pool::new(1), shell::Pool::new(1), shell::Pool::new(4), shell::Pool::new(1));
-    let (memory, twins, bin) = (shell::Pool::new(1), shell::Pool::new(1), shell::Pool::new(1));
+    let (deletes, dialogs, thumbs, setup) = (sys::Pool::new(1), sys::Pool::new(1), sys::Pool::new(4), sys::Pool::new(1));
+    let (memory, twins, bin) = (sys::Pool::new(1), sys::Pool::new(1), sys::Pool::new(1));
 
     let mut context = WebContext::new(Some(data_dir.join("WebView2")));
-    let _webview = WebViewBuilder::new_with_web_context(&mut context)
+    let scripted = update::test_setting("SCRIPT").and_then(|file| std::fs::read_to_string(file).ok());
+    let page = WebViewBuilder::new_with_web_context(&mut context)
         .with_asynchronous_custom_protocol("swipe".into(), move |_, req, responder| {
             let app = app.clone();
             let path = req.uri().path().to_string();
@@ -195,10 +166,10 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
         .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
         .with_autoplay(true)
         .with_devtools(cfg!(debug_assertions))
-        .with_url(if mode == Mode::Remove { REMOVE } else { HOME })
-        .build(&window)
-        .map_err(|e| format!("Microsoft Edge WebView2 could not start. It comes with Windows 11 and can be reinstalled from Microsoft.\n\n{e}"))?;
+        .with_url(if mode == Mode::Remove { REMOVE } else { HOME });
+    let _webview = sys::put_page(page, &window).map_err(|e| format!("{}\n\n{e}", sys::NO_WEBVIEW))?;
 
+    let mut started = false;
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         let _keep = &_webview;
@@ -210,16 +181,24 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
                 let _ = _webview.evaluate_script(&format!("document.documentElement.classList.toggle('maximized', {})", window.is_maximized()));
             }
             Event::UserEvent(command) if command == "close" => quit(),
+            // Test builds run a script in the page and write down what it reports. The color from theme.js says that the page has begun.
+            Event::UserEvent(command) if command.starts_with("frame:") && scripted.is_some() && !started => {
+                started = true;
+                let _ = _webview.evaluate_script(scripted.as_deref().unwrap_or_default());
+            }
+            Event::UserEvent(command) if command.starts_with("report:") && scripted.is_some() => {
+                if let Some(file) = update::test_setting("REPORT") { let _ = std::fs::write(file, &command[7..]); }
+            }
             Event::UserEvent(command) if command.starts_with("frame:") => {
                 let Some(new) = color(&command[6..]).filter(|c| *c != shade) else { return };
                 shade = new;
-                color_edge(&window, shade);
+                sys::color_edge(&window, shade);
                 window.set_background_color(Some((shade.0, shade.1, shade.2, 255)));
                 let _ = _webview.set_background_color((shade.0, shade.1, shade.2, 255));
                 let _ = std::fs::write(&shade_file, &command[6..]);
             }
-            Event::UserEvent(command) if command == "author" => shell::open_author(),
-            Event::UserEvent(command) if command == "release" => shell::open_release(),
+            Event::UserEvent(command) if command == "author" => sys::open_author(),
+            Event::UserEvent(command) if command == "release" => sys::open_release(),
             Event::UserEvent(command) if command == "restart" => match restart(&updates.updater, &window) {
                 Ok(()) => quit(),
                 Err(e) => { let _ = _webview.evaluate_script(&format!("updateFailed({})", serde_json::json!(e))); }
@@ -231,26 +210,27 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
 }
 fn main() {
     let args: Vec<_> = std::env::args_os().collect();
-    if args.len() == 3 && args[1] == shell::READ_TEXT {
+    if args.len() == 3 && args[1] == sys::READ_TEXT {
         use std::io::Write;
-        if let Ok(text) = shell::filter_text(args[2].as_ref()) { let _ = std::io::stdout().write_all(text.as_bytes()); }
+        if let Ok(text) = sys::filter_text(args[2].as_ref()) { let _ = std::io::stdout().write_all(text.as_bytes()); }
         return;
     }
     let text = |i: usize| args.get(i).and_then(|a| a.to_str()).unwrap_or("");
-    let exe = std::env::current_exe().unwrap_or_default();
+    let exe = sys::program().unwrap_or_default();
     // Browsers may rename the setup file, for example to "Tinderust-Setup (1).exe".
-    let named_setup = exe.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"));
-    let mode = if text(1) == "--uninstall" { Mode::Remove } else if named_setup { Mode::Install } else { Mode::App };
+    let named_setup = cfg!(windows) && exe.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"));
+    let mode = if cfg!(windows) && text(1) == "--uninstall" { Mode::Remove } else if named_setup { Mode::Install } else { Mode::App };
     let after = (text(1) == AFTER).then(|| (text(2).parse().unwrap_or(0), spot(text(3))));
     if mode == Mode::App {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(4)); // the copy before an update has closed by then
             update::tidy(&exe);
+            #[cfg(windows)]
             install::refresh(&exe);
         });
     }
     if let Err(e) = run(mode, after) {
-        unsafe { MessageBoxW(None, &HSTRING::from(e), w!("Tinderust"), MB_ICONERROR); }
+        sys::alert(&e);
     }
 }
 

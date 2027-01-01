@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tinderust
+Comment=Swipe left to trash a file, right to keep it
+Comment[tr]=Silmek için sola, tutmak için sağa kaydır
+Comment[fr]=Glissez à gauche pour supprimer, à droite pour garder
+Comment[es]=Desliza a la izquierda para borrar, a la derecha para guardar
+Exec=Tinderust
+Icon=tinderust
+Terminal=false
+Categories=Utility;FileTools;
+StartupWMClass=tinderust

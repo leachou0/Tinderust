@@ -63,6 +63,20 @@ fn color_edge(window: &Window, (r, g, b): (u8, u8, u8)) {
     let edge = COLORREF(u32::from_le_bytes([r, g, b, 0]));
     unsafe { let _ = DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_BORDER_COLOR, &edge as *const _ as _, size_of_val(&edge) as u32); }
 }
+/// Shows the new window only once its color is painted. Windows fills it with white before that, and
+/// its opening fade would show that white, so the window stays cloaked for that moment.
+fn appear(window: &Window) {
+    use windows::Win32::{Foundation::HWND, Graphics::{Dwm::{DWMWA_CLOAK, DwmFlush, DwmSetWindowAttribute}, Gdi::{RDW_ERASE, RDW_ERASENOW, RDW_INVALIDATE, RedrawWindow}}};
+    let handle = HWND(window.hwnd() as _);
+    let cloak = |on: i32| unsafe { let _ = DwmSetWindowAttribute(handle, DWMWA_CLOAK, &on as *const _ as _, size_of_val(&on) as u32); };
+    cloak(1);
+    window.set_visible(true);
+    unsafe {
+        let _ = RedrawWindow(Some(handle), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW);
+        let _ = DwmFlush();
+    }
+    cloak(0);
+}
 fn window_command(window: &Window, command: &str) {
     let edge = match command {
         "minimize" => return window.set_minimized(true),
@@ -119,16 +133,19 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
         _ => builder.with_inner_size(LogicalSize::new(420.0, 400.0)).with_resizable(false),
     };
     if mode == Mode::App { builder = builder.with_min_inner_size(LogicalSize::new(720.0, 560.0)); }
-    let window = builder
-        .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(16, 16))).ok())
-        .with_taskbar_icon(Icon::from_resource(1, Some(PhysicalSize::new(256, 256))).ok())
-        .with_decorations(false).with_undecorated_shadow(true)
-        .build(&events).map_err(|e| e.to_string())?;
-    round_corners(&window);
-    // The last theme's background, so the window starts in the right color before the page is ready.
+    // The last theme's background, so the window has the right color before the page is ready. Without
+    // one, Windows shows it white until the page is drawn and again when the page goes away.
     let shade_file = data_dir.join("background.txt");
     let mut shade = std::fs::read_to_string(&shade_file).ok().and_then(|t| color(&t)).unwrap_or((23, 24, 27));
+    let window = builder
+        .with_background_color((shade.0, shade.1, shade.2, 255))
+        .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(16, 16))).ok())
+        .with_taskbar_icon(Icon::from_resource(1, Some(PhysicalSize::new(256, 256))).ok())
+        .with_decorations(false).with_undecorated_shadow(true).with_visible(false)
+        .build(&events).map_err(|e| e.to_string())?;
+    round_corners(&window);
     color_edge(&window, shade);
+    appear(&window);
     // The new window is already up. The old copy must be gone before the page opens, because both use the same data.
     if let Some((old, _)) = after { shell::wait_for(old); }
     let mut app = App::new(&data_dir);
@@ -185,23 +202,26 @@ fn run(mode: Mode, after: Option<(u32, Option<[i32; 5]>)>) -> Result<(), String>
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         let _keep = &_webview;
+        // Hidden while the page is still on it, so Windows fades out the app and not an empty window.
+        let mut quit = || { window.set_visible(false); *flow = ControlFlow::Exit };
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => quit(),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
                 let _ = _webview.evaluate_script(&format!("document.documentElement.classList.toggle('maximized', {})", window.is_maximized()));
             }
-            Event::UserEvent(command) if command == "close" => *flow = ControlFlow::Exit,
+            Event::UserEvent(command) if command == "close" => quit(),
             Event::UserEvent(command) if command.starts_with("frame:") => {
                 let Some(new) = color(&command[6..]).filter(|c| *c != shade) else { return };
                 shade = new;
                 color_edge(&window, shade);
+                window.set_background_color(Some((shade.0, shade.1, shade.2, 255)));
                 let _ = _webview.set_background_color((shade.0, shade.1, shade.2, 255));
                 let _ = std::fs::write(&shade_file, &command[6..]);
             }
             Event::UserEvent(command) if command == "author" => shell::open_author(),
             Event::UserEvent(command) if command == "release" => shell::open_release(),
             Event::UserEvent(command) if command == "restart" => match restart(&updates.updater, &window) {
-                Ok(()) => *flow = ControlFlow::Exit,
+                Ok(()) => quit(),
                 Err(e) => { let _ = _webview.evaluate_script(&format!("updateFailed({})", serde_json::json!(e))); }
             },
             Event::UserEvent(command) => window_command(&window, &command),

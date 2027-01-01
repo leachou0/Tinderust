@@ -126,7 +126,7 @@ pub fn thumbnail(path: &Path, px: i32, icon_only: bool) -> Result<(Vec<u8>, bool
         if !pdf && let Some(data) = small_picture(path, px) { return Ok((data, false)); }
         let (tx, rx) = mpsc::channel();
         let done = block2::RcBlock::new(move |found: *mut QLThumbnailRepresentation, error: *mut NSError| {
-            if cfg!(any(test, feature = "testing")) && let Some(e) = unsafe { error.as_ref() } { eprintln!("Quick Look: {e:?}"); }
+            if cfg!(any(test, feature = "testing")) && let Some(e) = unsafe { error.as_ref() } { eprintln!("Quick Look: {e:?} {:?}", e.userInfo()); }
             let image = unsafe { found.as_ref() }.map(|f| unsafe { f.CGImage() });
             let _ = tx.send(image.and_then(|i| png(&i).ok()));
         });

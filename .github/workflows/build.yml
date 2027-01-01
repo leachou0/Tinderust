@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [macos-26, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -32,6 +32,11 @@ jobs:
           cp target/testing/release/Tinderust target/Check.app/Contents/MacOS/Tinderust
           codesign --force --sign - target/Check.app
           package/check.sh target/Check.app/Contents/MacOS/Tinderust mac
+      - name: Does Quick Look work on this machine at all
+        if: success() || failure()
+        run: |
+          sw_vers; uname -m; clip=$(find "$HOME/.tinderust-check" -name "lake ride.mp4" | head -1); cp "$clip" "$HOME/Downloads/clip.mp4"
+          for f in "$clip" "$HOME/Downloads/clip.mp4"; do perl -e 'alarm 20; exec @ARGV' qlmanage -t -s 256 -o target/check "$f" 2>&1 | tail -3; done; ls target/check
       - uses: actions/upload-artifact@v4
         if: always()
         with:

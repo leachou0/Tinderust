@@ -132,6 +132,8 @@ Under **Settings > Top bar** you can turn off each button above your files on it
 
 The left column shows the size of everything you have deleted so far. You can turn that off under **Settings > Statistics**.
 
+**Settings > Other apps** shows more apps from Mei, such as [Services Reimagined](https://github.com/leachou0/Services-Reimagined).
+
 <div align="center">
 <img src="docs/shot-settings.png" alt="Settings with Light, Dark and Same as Windows themes and a row of accent colors" width="49%">
 <img src="docs/shot-light.png" alt="The light theme with a blue accent" width="49%">

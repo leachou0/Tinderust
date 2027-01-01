@@ -442,6 +442,10 @@ pub fn open_author() {
     unsafe { ShellExecuteW(None, w!("open"), w!("https://guns.lol/leachou0"), None, None, SW_SHOWNORMAL); }
 }
 
+/// Opens the author's other app, Services Reimagined, on GitHub.
+pub fn open_services() {
+    unsafe { ShellExecuteW(None, w!("open"), w!("https://github.com/leachou0/Services-Reimagined"), None, None, SW_SHOWNORMAL); }
+}
 /// Opens the page with the latest release in the user's browser.
 pub fn open_release() {
     unsafe { ShellExecuteW(None, w!("open"), w!("https://github.com/leachou0/Tinderust/releases/latest"), None, None, SW_SHOWNORMAL); }

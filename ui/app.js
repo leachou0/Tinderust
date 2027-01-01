@@ -37,6 +37,7 @@ function paint(svg, name) {
   svg.innerHTML = ICONS[name];
   return svg;
 }
+ICONS.apps = '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>';
 ICONS.search = '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.4-4.4"/>';
 ICONS.copies = '<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>';
 ICONS.select = '<path d="m3.5 6.5 1.7 1.7L8.5 5m-5 12 1.7 1.7 3.3-3.2M12.5 7h8m-8 10h8"/>';
@@ -1269,6 +1270,7 @@ settings.addEventListener('keydown', (e) => {
   page.scrollBy({ top: step, behavior: calm.matches || e.repeat ? 'auto' : 'smooth' });
 });
 $('author').onclick = (e) => { e.preventDefault(); tell('author'); };
+$('open-services').onclick = () => tell('services');
 
 // ---- Updates ----
 // 'offer' asks, 'loading' downloads while the user goes on, 'restarting' swaps the program, 'failed' says why not.

@@ -396,6 +396,10 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 [role=switch]:checked::before { left: 19px; right: 3px; background: var(--on-accent); transition: left 420ms var(--ease-out), right 240ms var(--ease-out), background-color 260ms ease; }
 label:active > [role=switch]::before { right: 15px; }
 label:active > [role=switch]:checked::before { left: 15px; right: 3px; }
+.app { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; margin-top: 20px; }
+.app svg { width: 40px; height: 40px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--badge); color: var(--accent); }
+.app b { display: block; font-size: 14px; font-weight: 600; }
+.app small { display: block; margin-top: 2px; font-size: 13px; color: var(--soft); text-wrap: pretty; }
 #languages { gap: 0; margin-top: 20px; padding-block: 4px; }
 #languages label { display: flex; align-items: center; justify-content: space-between; min-height: 44px; border-top: 1px solid var(--hair); font-size: 14px; }
 #languages label:first-child { border-top: 0; }
@@ -426,7 +430,6 @@ label:active > [role=switch]:checked::before { left: 15px; right: 3px; }
 @media (max-width: 1180px) { .chip svg { display: none; } #smart i { display: none; } }
 @media (max-width: 1080px) { #kinds i { display: none; } #finder { flex-wrap: wrap; } .order > span { display: none; } }
 @media (max-width: 900px) {
-  #settings[open] { grid-template-columns: 180px minmax(0, 1fr); }
   body { grid-template-columns: 200px minmax(0, 1fr); }
   .heading { flex-direction: column; align-items: flex-start; gap: 8px; }
   #kinds button { padding: 0 8px; }
